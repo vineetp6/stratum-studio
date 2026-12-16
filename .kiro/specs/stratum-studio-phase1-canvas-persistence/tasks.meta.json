@@ -1,0 +1,594 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Create the Tauri v2 app with a Cargo workspace (`stratum-core`, `stratum-app`), React 18 + TypeScript + Tailwind frontend, and CI for Windows, macOS and Linux": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506092
+      },
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346513741
+      },
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797348163667
+      }
+    ],
+    "1.2 Add `tauri-specta` and the typed Command_Layer skeleton with event channels (`scene-changed`, `selection-changed`, `save-failed`, `gpu-unavailable`, `missing-asset`)": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506249
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797351391111
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352633159
+      }
+    ],
+    "2.1 Implement `NodeId`, `NodeData`, `NodeKind`, `SceneGraph`, and `Op` with inverse generation for create, delete, set-props and move": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506332
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797351393603
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352633574
+      }
+    ],
+    "2.4 Implement `Reparent` (world-position preserving, cycle rejection) and `Reorder`": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506396
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352644869
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354171883
+      }
+    ],
+    "3.1 Implement `SpatialIndex` with `rstar`, updated inside `SceneGraph::apply`, including subtree updates when a frame moves": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506448
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354184151
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355213538
+      }
+    ],
+    "3.3 Implement `hit_test` and `query_rect` honoring draw order, visibility and lock": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506510
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355220938
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355861649
+      }
+    ],
+    "4.1 Implement `Viewport` with `pan`, `zoom_at` (clamped to 0.02 to 256) and `fit`": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506597
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352646733
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354172191
+      }
+    ],
+    "4.5 Implement `snap` (6 screen px threshold converted to world units, edges and centers, disable modifier, guide output)": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506649
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352649093
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354173199
+      }
+    ],
+    "5.1 Implement gesture handlers for move, resize (with proportional constraint) and marquee selection, with lock enforcement and f64 coordinates without rounding": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506710
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355875889
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797356241406
+      }
+    ],
+    "6.1 Implement `History` with commit, gesture grouping, undo, redo, redo-discard on new edit and empty-stack no-op": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506760
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355223741
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355862598
+      }
+    ],
+    "7. Checkpoint: core logic": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506813
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360192122
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360248977
+      }
+    ],
+    "8.1 Implement `to_canonical_json` (sorted keys, flat node map, LF, two-space indent, trailing newline, canonical numbers, `formatVersion`) and `from_json` with schema validation, path-and-reason errors and newer-version rejection": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506863
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352651947
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354173511
+      }
+    ],
+    "9.1 Implement the SQLite schema, WAL mode, schema version check, transactional edit-plus-history writes, persistence thread (500 ms flush) and the save-failure retry queue": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506929
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355227042
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355863492
+      }
+    ],
+    "9.3 Persist and restore history; add crash-recovery (child process kill), fault-injection and newer-schema integration tests": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346506994
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797356252976
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360180719
+      }
+    ],
+    "10.1 Implement `put`/`get` at `blobs/sha256/<hash>` with atomic temp-and-rename, dedup and hash verification on read": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507048
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797351395737
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352634585
+      }
+    ],
+    "11. Checkpoint: serialization and persistence": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507111
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360193194
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360249760
+      }
+    ],
+    "12.1 Implement `RenderBackend` with `vello` on `wgpu`, render thread, `RenderSnapshot` built from `query_rect`, and drawing of frames, shapes and text with fill, stroke, radius, opacity and sub-pixel positions": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507179
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797356256028
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360181633
+      }
+    ],
+    "12.2 Implement the async image loader (Blob_Store read, mip chain, GPU upload) and the missing-asset placeholder and event": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507262
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360260699
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360830134
+      }
+    ],
+    "12.3 Handle adapter failure with a `gpu-unavailable` event and UI error banner while keeping the app open": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507349
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360846021
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797361614126
+      }
+    ],
+    "12.4 Add headless golden-image tests for rendering properties and sub-pixel placement": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507409
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797361622743
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362042640
+      }
+    ],
+    "13.1 Implement `CanvasHost` forwarding pointer, wheel and key events as gesture commands, plus pan, zoom and zoom-to-fit controls": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507461
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360263730
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360831065
+      }
+    ],
+    "13.2 Implement the virtualized `LayersPanel` with selection sync, rename, drag reparent/reorder, visibility and lock toggles": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507515
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797361634585
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362045269
+      }
+    ],
+    "13.3 Implement the `Inspector` for position, size, fill, stroke, corner radius and opacity": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507579
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362059190
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362660165
+      }
+    ],
+    "13.4 Implement creation tools (frame, rectangle, ellipse, text), scratchpad root placement, alignment-guide overlay and undo/redo shortcuts": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507645
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362063315
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362661183
+      }
+    ],
+    "14.1 Implement `new_document`, `open_document`, `export_stratum`, `import_stratum`, `import_image` and autosave wiring, writing the Stratum_File and blobs without touching Git metadata": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507710
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360266260
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360831846
+      }
+    ],
+    "14.2 Add integration tests for offline operation and for export into a Git repository (clean diff after a single edit, `.git` untouched)": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507764
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797361626494
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362043626
+      }
+    ],
+    "15.1 Implement the compact resident node table with an LRU cache of full node data loaded from SQLite off the UI thread": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507826
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797361630397
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362044223
+      }
+    ],
+    "15.2 Build the 50,000-node benchmark harness (`criterion` for cull and hit-test, frame-time and RSS measurement for pan and open time) and record results against the targets": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507878
+      },
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362669854
+      },
+      {
+        "executionId": "c9295f72-79f4-4064-9919-383b667aea65",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797363224306
+      },
+      {
+        "executionId": "c9295f72-79f4-4064-9919-383b667aea65",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797364011638
+      }
+    ],
+    "16. Final checkpoint": [
+      {
+        "executionId": "41d19f23-e798-4e61-8b73-e09f97bca0ae",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797346507941
+      },
+      {
+        "executionId": "8b326ca0-9529-4055-a3b1-4926fcbe244e",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797423613974
+      },
+      {
+        "executionId": "2d9ac77c-566a-427f-b71b-e3f2b3ad8fc0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797424570496
+      }
+    ],
+    "1. Scaffold the project": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352633264
+      }
+    ],
+    "10. Implement the Blob_Store": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797352634726
+      }
+    ],
+    "2. Implement the scene graph and operations in `stratum-core`": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354172020
+      }
+    ],
+    "4. Implement viewport math and snapping": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354173296
+      }
+    ],
+    "8. Implement the canonical serializer": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797354173625
+      }
+    ],
+    "3. Implement the spatial index and hit testing": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355861785
+      }
+    ],
+    "6. Implement history": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797355863041
+      }
+    ],
+    "5. Implement direct manipulation logic": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797356241558
+      }
+    ],
+    "9. Implement the Document_Store": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797360180832
+      }
+    ],
+    "12. Implement the renderer": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362042800
+      }
+    ],
+    "14. Implement the document lifecycle": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362043716
+      }
+    ],
+    "13. Build the frontend": [
+      {
+        "executionId": "0bed16d9-4df7-4b3c-8f62-69a286c807aa",
+        "chatSessionId": "sess_f4006086-59e7-4f64-a906-36da4546d019",
+        "timestamp": 1797362661276
+      }
+    ],
+    "15. Large-file paging and performance": [
+      {
+        "executionId": "c9295f72-79f4-4064-9919-383b667aea65",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797364011770
+      }
+    ]
+  }
+}

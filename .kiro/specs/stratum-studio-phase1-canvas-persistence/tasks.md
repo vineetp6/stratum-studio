@@ -1,0 +1,197 @@
+# Implementation Plan: Stratum Studio Phase 1 (Canvas, Scene Graph and Persistence)
+
+## Overview
+
+Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index, viewport, snapping, history, serializer), then persistence and the blob store, then the `vello`/`wgpu` renderer, the React frontend and the document lifecycle, and finally the large-file performance work. Property tests use `proptest` (Rust) and are marked optional.
+
+## Notes
+
+- Tasks marked `*` are optional property-based tests and can be skipped for a faster MVP.
+- Each property test runs at least 100 cases and is tagged with its design property number.
+
+## Tasks
+
+- [x] 1. Scaffold the project
+  - [x] 1.1 Create the Tauri v2 app with a Cargo workspace (`stratum-core`, `stratum-app`), React 18 + TypeScript + Tailwind frontend, and CI for Windows, macOS and Linux
+    - _Requirements: 1.1, 1.2_
+  - [x] 1.2 Add `tauri-specta` and the typed Command_Layer skeleton with event channels (`scene-changed`, `selection-changed`, `save-failed`, `gpu-unavailable`, `missing-asset`)
+    - _Requirements: 1.5_
+
+- [x] 2. Implement the scene graph and operations in `stratum-core`
+  - [x] 2.1 Implement `NodeId`, `NodeData`, `NodeKind`, `SceneGraph`, and `Op` with inverse generation for create, delete, set-props and move
+    - Enforce unique ids and the rule that only frames and the root have children
+    - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5, 4.9_
+  - [ ]* 2.2 Write property test for structural invariants
+    - **Property 4: Scene graph structural invariants**
+    - **Validates: Requirements 4.2, 4.3, 4.7**
+  - [ ]* 2.3 Write property test for delete
+    - **Property 5: Delete removes exactly the subtree**
+    - **Validates: Requirements 4.5**
+  - [x] 2.4 Implement `Reparent` (world-position preserving, cycle rejection) and `Reorder`
+    - _Requirements: 4.6, 4.7, 4.8_
+  - [ ]* 2.5 Write property test for reparent
+    - **Property 6: Reparent preserves world bounds**
+    - **Validates: Requirements 4.6**
+  - [ ]* 2.6 Write property test for invalid reparent
+    - **Property 7: Invalid reparent leaves graph unchanged**
+    - **Validates: Requirements 4.7**
+  - [ ]* 2.7 Write property test for reorder
+    - **Property 8: Reorder sets sibling position**
+    - **Validates: Requirements 4.8, 8.5**
+
+- [x] 3. Implement the spatial index and hit testing
+  - [x] 3.1 Implement `SpatialIndex` with `rstar`, updated inside `SceneGraph::apply`, including subtree updates when a frame moves
+    - _Requirements: 5.7, 7.1, 7.4_
+  - [ ]* 3.2 Write property test for spatial queries
+    - **Property 9: Spatial queries match brute force**
+    - **Validates: Requirements 2.3, 5.3, 7.2, 7.3**
+  - [x] 3.3 Implement `hit_test` and `query_rect` honoring draw order, visibility and lock
+    - _Requirements: 5.1, 5.3, 7.2, 7.3, 8.7_
+  - [ ]* 3.4 Write property test for hit testing
+    - **Property 10: Hit test returns topmost**
+    - **Validates: Requirements 5.1**
+  - [ ]* 3.5 Write property test for index consistency
+    - **Property 11: Index consistency after edits**
+    - **Validates: Requirements 5.7, 7.4**
+
+- [x] 4. Implement viewport math and snapping
+  - [x] 4.1 Implement `Viewport` with `pan`, `zoom_at` (clamped to 0.02 to 256) and `fit`
+    - _Requirements: 3.1, 3.2, 3.3, 3.4_
+  - [ ]* 4.2 Write property test for pan
+    - **Property 1: Viewport pan translation**
+    - **Validates: Requirements 3.1**
+  - [ ]* 4.3 Write property test for zoom
+    - **Property 2: Zoom anchors the pointer and clamps**
+    - **Validates: Requirements 3.2, 3.3**
+  - [ ]* 4.4 Write property test for zoom to fit
+    - **Property 3: Zoom to fit contains all nodes**
+    - **Validates: Requirements 3.4**
+  - [x] 4.5 Implement `snap` (6 screen px threshold converted to world units, edges and centers, disable modifier, guide output)
+    - _Requirements: 6.1, 6.2, 6.3_
+  - [ ]* 4.6 Write property test for snapping
+    - **Property 15: Snapping picks nearest candidate within threshold**
+    - **Validates: Requirements 6.1**
+
+- [x] 5. Implement direct manipulation logic
+  - [x] 5.1 Implement gesture handlers for move, resize (with proportional constraint) and marquee selection, with lock enforcement and f64 coordinates without rounding
+    - _Requirements: 5.3, 5.4, 5.5, 5.6, 6.4, 8.7, 9.1, 9.2_
+  - [ ]* 5.2 Write property test for move
+    - **Property 12: Move applies delta to selection**
+    - **Validates: Requirements 5.4**
+  - [ ]* 5.3 Write property test for proportional resize
+    - **Property 13: Proportional resize preserves aspect ratio**
+    - **Validates: Requirements 5.6**
+  - [ ]* 5.4 Write property test for locked nodes
+    - **Property 14: Locked nodes are immutable under manipulation**
+    - **Validates: Requirements 8.7**
+  - [ ]* 5.5 Write property test for fractional preservation
+    - **Property 16: Fractional coordinates are preserved**
+    - **Validates: Requirements 6.4**
+
+- [x] 6. Implement history
+  - [x] 6.1 Implement `History` with commit, gesture grouping, undo, redo, redo-discard on new edit and empty-stack no-op
+    - _Requirements: 11.1, 11.2, 11.3, 11.4, 11.7_
+  - [ ]* 6.2 Write property test for undo
+    - **Property 17: Undo inverts an edit**
+    - **Validates: Requirements 11.1**
+  - [ ]* 6.3 Write property test for redo
+    - **Property 18: Redo restores an undone edit**
+    - **Validates: Requirements 11.2, 11.5**
+
+- [x] 7. Checkpoint: core logic
+  - Ensure all `stratum-core` tests pass, ask the user if questions arise.
+
+- [x] 8. Implement the canonical serializer
+  - [x] 8.1 Implement `to_canonical_json` (sorted keys, flat node map, LF, two-space indent, trailing newline, canonical numbers, `formatVersion`) and `from_json` with schema validation, path-and-reason errors and newer-version rejection
+    - _Requirements: 12.1, 12.2, 12.3, 12.4, 12.5, 12.9, 12.11, 12.12, 13.3_
+  - [ ]* 8.2 Write property test for round trip
+    - **Property 20: Serialization round trip**
+    - **Validates: Requirements 12.7**
+  - [ ]* 8.3 Write property test for idempotence
+    - **Property 21: Canonical form is idempotent**
+    - **Validates: Requirements 12.8**
+  - [ ]* 8.4 Write property test for determinism
+    - **Property 22: Serialization is deterministic and construction-order independent**
+    - **Validates: Requirements 12.2, 12.6**
+  - [ ]* 8.5 Write property test for formatting rules
+    - **Property 23: Canonical formatting rules**
+    - **Validates: Requirements 12.1, 12.3, 12.4**
+  - [ ]* 8.6 Write property test for minimal diffs
+    - **Property 24: Single property change yields minimal diff**
+    - **Validates: Requirements 12.10**
+  - [ ]* 8.7 Write property test for malformed input
+    - **Property 25: Malformed input is rejected without side effects**
+    - **Validates: Requirements 12.11**
+
+- [x] 9. Implement the Document_Store
+  - [x] 9.1 Implement the SQLite schema, WAL mode, schema version check, transactional edit-plus-history writes, persistence thread (500 ms flush) and the save-failure retry queue
+    - _Requirements: 10.1, 10.2, 10.3, 10.4, 10.6, 10.7, 10.8_
+  - [ ]* 9.2 Write property test for persistence
+    - **Property 19: Persistence round trip**
+    - **Validates: Requirements 10.4**
+  - [x] 9.3 Persist and restore history; add crash-recovery (child process kill), fault-injection and newer-schema integration tests
+    - _Requirements: 10.3, 10.5, 10.6, 10.7, 11.6_
+
+- [x] 10. Implement the Blob_Store
+  - [x] 10.1 Implement `put`/`get` at `blobs/sha256/<hash>` with atomic temp-and-rename, dedup and hash verification on read
+    - _Requirements: 13.1, 13.2, 13.6_
+  - [ ]* 10.2 Write property test for the blob store
+    - **Property 26: Blob store is content-addressed and deduplicating**
+    - **Validates: Requirements 13.1, 13.2**
+
+- [x] 11. Checkpoint: serialization and persistence
+  - Ensure all serializer, store and blob tests pass, ask the user if questions arise.
+
+- [x] 12. Implement the renderer
+  - [x] 12.1 Implement `RenderBackend` with `vello` on `wgpu`, render thread, `RenderSnapshot` built from `query_rect`, and drawing of frames, shapes and text with fill, stroke, radius, opacity and sub-pixel positions
+    - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.6_
+  - [x] 12.2 Implement the async image loader (Blob_Store read, mip chain, GPU upload) and the missing-asset placeholder and event
+    - _Requirements: 13.4, 13.5_
+  - [x] 12.3 Handle adapter failure with a `gpu-unavailable` event and UI error banner while keeping the app open
+    - _Requirements: 2.5_
+  - [x] 12.4 Add headless golden-image tests for rendering properties and sub-pixel placement
+    - _Requirements: 2.2, 2.6_
+
+- [x] 13. Build the frontend
+  - [x] 13.1 Implement `CanvasHost` forwarding pointer, wheel and key events as gesture commands, plus pan, zoom and zoom-to-fit controls
+    - _Requirements: 1.4, 3.1, 3.2, 3.4, 5.1, 5.2_
+  - [x] 13.2 Implement the virtualized `LayersPanel` with selection sync, rename, drag reparent/reorder, visibility and lock toggles
+    - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6_
+  - [x] 13.3 Implement the `Inspector` for position, size, fill, stroke, corner radius and opacity
+    - _Requirements: 5.8_
+  - [x] 13.4 Implement creation tools (frame, rectangle, ellipse, text), scratchpad root placement, alignment-guide overlay and undo/redo shortcuts
+    - _Requirements: 4.4, 6.2, 6.3, 9.1, 9.2, 11.1, 11.2_
+
+- [x] 14. Implement the document lifecycle
+  - [x] 14.1 Implement `new_document`, `open_document`, `export_stratum`, `import_stratum`, `import_image` and autosave wiring, writing the Stratum_File and blobs without touching Git metadata
+    - _Requirements: 10.2, 10.4, 13.3, 14.1, 14.2, 14.3, 14.4, 14.5_
+  - [x] 14.2 Add integration tests for offline operation and for export into a Git repository (clean diff after a single edit, `.git` untouched)
+    - _Requirements: 1.3, 12.10, 14.5_
+
+- [x] 15. Large-file paging and performance
+  - [x] 15.1 Implement the compact resident node table with an LRU cache of full node data loaded from SQLite off the UI thread
+    - _Requirements: 15.3, 15.5_
+  - [x] 15.2 Build the 50,000-node benchmark harness (`criterion` for cull and hit-test, frame-time and RSS measurement for pan and open time) and record results against the targets
+    - _Requirements: 15.1, 15.2, 15.4_
+
+- [x] 16. Final checkpoint
+  - Ensure all tests pass and benchmarks meet the targets on the Reference_Machine, ask the user if questions arise.
+
+## Task Dependency Graph
+
+```json
+{
+  "waves": [
+    { "id": 0, "tasks": ["1.1"] },
+    { "id": 1, "tasks": ["1.2", "2.1", "10.1"] },
+    { "id": 2, "tasks": ["2.2", "2.3", "2.4", "3.1", "4.1", "4.5", "8.1", "10.2"] },
+    { "id": 3, "tasks": ["2.5", "2.6", "2.7", "3.2", "3.3", "3.5", "4.2", "4.3", "4.4", "4.6", "5.1", "6.1", "8.2", "8.3", "8.4", "8.5", "8.6", "8.7", "9.1"] },
+    { "id": 4, "tasks": ["3.4", "5.2", "5.3", "5.4", "5.5", "6.2", "6.3", "9.2", "9.3", "12.1"] },
+    { "id": 5, "tasks": ["7", "11"] },
+    { "id": 6, "tasks": ["12.2", "12.3", "13.1", "14.1"] },
+    { "id": 7, "tasks": ["12.4", "13.2", "13.3", "13.4", "14.2", "15.1"] },
+    { "id": 8, "tasks": ["15.2"] },
+    { "id": 9, "tasks": ["16"] }
+  ]
+}
+```

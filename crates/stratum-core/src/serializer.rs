@@ -1,0 +1,881 @@
+//! Canonical `.stratum.json` serializer and validating parser.
+//!
+//! The JSON writer and parser are hand-written so key order, number format and node order
+//! are fully controlled. Nodes are written as a flat map keyed by node id; each container
+//! lists its ordered `children`.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+
+use crate::scene::{
+    NodeData, NodeId, NodeKind, Op, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
+};
+
+/// Highest format version this build reads and the version it writes.
+pub const FORMAT_VERSION: u64 = 1;
+
+/// A page entry pointing at a node of the scene graph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub id: NodeId,
+    pub name: String,
+    pub root: NodeId,
+}
+
+/// A design file: one scene graph plus its page list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Document {
+    pub graph: SceneGraph,
+    pub pages: Vec<Page>,
+}
+
+/// Rejection of a Stratum_File, naming where and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    pub path: String,
+    pub reason: String,
+}
+
+impl ParseError {
+    fn new(path: impl Into<String>, reason: impl Into<String>) -> Self {
+        ParseError { path: path.into(), reason: reason.into() }
+    }
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.path, self.reason)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+// ---------------------------------------------------------------------------
+// JSON value, writer
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+enum Json {
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(BTreeMap<String, Json>),
+    Null,
+}
+
+fn fmt_num(v: f64) -> String {
+    // `Display` for f64 is the shortest round-tripping form and never uses an exponent.
+    // Negative zero and non-finite values (which the schema cannot represent) become `0`.
+    if !v.is_finite() || v == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{v}")
+    }
+}
+
+fn write_str(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_json(out: &mut String, v: &Json, depth: usize) {
+    match v {
+        Json::Null => out.push_str("null"),
+        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Json::Num(n) => out.push_str(&fmt_num(*n)),
+        Json::Str(s) => write_str(out, s),
+        Json::Arr(items) => {
+            if items.is_empty() {
+                out.push_str("[]");
+                return;
+            }
+            out.push_str("[\n");
+            for (i, item) in items.iter().enumerate() {
+                out.push_str(&"  ".repeat(depth + 1));
+                write_json(out, item, depth + 1);
+                out.push_str(if i + 1 < items.len() { ",\n" } else { "\n" });
+            }
+            out.push_str(&"  ".repeat(depth));
+            out.push(']');
+        }
+        Json::Obj(map) => {
+            if map.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            out.push_str("{\n");
+            let n = map.len();
+            // BTreeMap<String, _> iterates in byte-wise lexicographic key order.
+            for (i, (k, item)) in map.iter().enumerate() {
+                out.push_str(&"  ".repeat(depth + 1));
+                write_str(out, k);
+                out.push_str(": ");
+                write_json(out, item, depth + 1);
+                out.push_str(if i + 1 < n { ",\n" } else { "\n" });
+            }
+            out.push_str(&"  ".repeat(depth));
+            out.push('}');
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Document -> JSON
+// ---------------------------------------------------------------------------
+
+fn id_str(id: NodeId) -> String {
+    format!("{:032x}", id.0)
+}
+
+fn obj(entries: Vec<(&str, Json)>) -> Json {
+    Json::Obj(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+fn kind_str(k: NodeKind) -> &'static str {
+    match k {
+        NodeKind::Frame => "frame",
+        NodeKind::Rectangle => "rectangle",
+        NodeKind::Ellipse => "ellipse",
+        NodeKind::Text => "text",
+    }
+}
+
+fn align_str(a: TextAlign) -> &'static str {
+    match a {
+        TextAlign::Left => "left",
+        TextAlign::Center => "center",
+        TextAlign::Right => "right",
+    }
+}
+
+fn paint_json(p: &Paint) -> Json {
+    match p {
+        Paint::Solid(c) => obj(vec![
+            ("type", Json::Str("solid".into())),
+            (
+                "color",
+                obj(vec![
+                    ("a", Json::Num(c.a)),
+                    ("b", Json::Num(c.b)),
+                    ("g", Json::Num(c.g)),
+                    ("r", Json::Num(c.r)),
+                ]),
+            ),
+        ]),
+        Paint::Image { hash } => {
+            obj(vec![("type", Json::Str("image".into())), ("hash", Json::Str(hash.clone()))])
+        }
+    }
+}
+
+fn node_json(d: &NodeData, children: &[NodeId]) -> Json {
+    let mut m = BTreeMap::new();
+    let mut put = |k: &str, v: Json| {
+        m.insert(k.to_string(), v);
+    };
+    if d.kind == NodeKind::Frame {
+        put("children", Json::Arr(children.iter().map(|c| Json::Str(id_str(*c))).collect()));
+    }
+    put("cornerRadius", Json::Num(d.corner_radius));
+    put("fills", Json::Arr(d.fills.iter().map(paint_json).collect()));
+    put("h", Json::Num(d.h));
+    put("kind", Json::Str(kind_str(d.kind).into()));
+    put("locked", Json::Bool(d.locked));
+    put("name", Json::Str(d.name.clone()));
+    put("opacity", Json::Num(d.opacity));
+    put(
+        "strokes",
+        Json::Arr(
+            d.strokes
+                .iter()
+                .map(|s| obj(vec![("paint", paint_json(&s.paint)), ("width", Json::Num(s.width))]))
+                .collect(),
+        ),
+    );
+    if let Some(t) = &d.text {
+        put(
+            "text",
+            obj(vec![
+                ("align", Json::Str(align_str(t.align).into())),
+                ("family", Json::Str(t.family.clone())),
+                ("letterSpacing", Json::Num(t.letter_spacing)),
+                ("lineHeight", Json::Num(t.line_height)),
+                ("size", Json::Num(t.size)),
+                ("string", Json::Str(t.string.clone())),
+                ("weight", Json::Num(f64::from(t.weight))),
+            ]),
+        );
+    }
+    put("visible", Json::Bool(d.visible));
+    put("w", Json::Num(d.w));
+    put("x", Json::Num(d.x));
+    put("y", Json::Num(d.y));
+    Json::Obj(m)
+}
+
+/// Serializes `doc` to its canonical form: sorted keys, LF, two-space indent, trailing newline.
+pub fn to_canonical_json(doc: &Document) -> String {
+    let g = &doc.graph;
+    let mut nodes = BTreeMap::new();
+    let mut stack = vec![g.root()];
+    while let Some(id) = stack.pop() {
+        let data = g.get(id).expect("listed node exists");
+        let children = g.children(id);
+        nodes.insert(id_str(id), node_json(data, children));
+        stack.extend_from_slice(children);
+    }
+    let pages = doc
+        .pages
+        .iter()
+        .map(|p| {
+            obj(vec![
+                ("id", Json::Str(id_str(p.id))),
+                ("name", Json::Str(p.name.clone())),
+                ("root", Json::Str(id_str(p.root))),
+            ])
+        })
+        .collect();
+    let top = obj(vec![
+        ("formatVersion", Json::Num(FORMAT_VERSION as f64)),
+        ("nodes", Json::Obj(nodes)),
+        ("pages", Json::Arr(pages)),
+        ("root", Json::Str(id_str(g.root()))),
+    ]);
+    let mut out = String::new();
+    write_json(&mut out, &top, 0);
+    out.push('\n');
+    out
+}
+
+// ---------------------------------------------------------------------------
+// JSON parser
+// ---------------------------------------------------------------------------
+
+const MAX_DEPTH: usize = 128;
+
+struct Parser<'a> {
+    s: &'a str,
+    pos: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn err<T>(&self, reason: impl Into<String>) -> Result<T, ParseError> {
+        let before = &self.s[..self.pos];
+        let line = before.matches('\n').count() + 1;
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        Err(ParseError::new(format!("line {line}, column {col}"), reason))
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.s.as_bytes().get(self.pos).copied()
+    }
+
+    fn ws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.pos += 1;
+        }
+    }
+
+    fn expect(&mut self, b: u8) -> Result<(), ParseError> {
+        if self.peek() == Some(b) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            self.err(format!("expected '{}'", b as char))
+        }
+    }
+
+    fn lit(&mut self, word: &str, v: Json) -> Result<Json, ParseError> {
+        if self.s[self.pos..].starts_with(word) {
+            self.pos += word.len();
+            Ok(v)
+        } else {
+            self.err("invalid literal")
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Json, ParseError> {
+        if depth > MAX_DEPTH {
+            return self.err("nesting too deep");
+        }
+        self.ws();
+        match self.peek() {
+            None => self.err("unexpected end of input"),
+            Some(b'{') => {
+                self.pos += 1;
+                let mut m = BTreeMap::new();
+                self.ws();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return Ok(Json::Obj(m));
+                }
+                loop {
+                    self.ws();
+                    let key_pos = self.pos;
+                    let k = self.string()?;
+                    self.ws();
+                    self.expect(b':')?;
+                    let v = self.value(depth + 1)?;
+                    if m.insert(k.clone(), v).is_some() {
+                        self.pos = key_pos;
+                        return self.err(format!("duplicate key \"{k}\""));
+                    }
+                    self.ws();
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            return Ok(Json::Obj(m));
+                        }
+                        _ => return self.err("expected ',' or '}'"),
+                    }
+                }
+            }
+            Some(b'[') => {
+                self.pos += 1;
+                let mut a = Vec::new();
+                self.ws();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Ok(Json::Arr(a));
+                }
+                loop {
+                    a.push(self.value(depth + 1)?);
+                    self.ws();
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b']') => {
+                            self.pos += 1;
+                            return Ok(Json::Arr(a));
+                        }
+                        _ => return self.err("expected ',' or ']'"),
+                    }
+                }
+            }
+            Some(b'"') => Ok(Json::Str(self.string()?)),
+            Some(b't') => self.lit("true", Json::Bool(true)),
+            Some(b'f') => self.lit("false", Json::Bool(false)),
+            Some(b'n') => self.lit("null", Json::Null),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            Some(_) => self.err("unexpected character"),
+        }
+    }
+
+    fn number(&mut self) -> Result<Json, ParseError> {
+        let start = self.pos;
+        let b = self.s.as_bytes();
+        let digits = |p: &mut usize| {
+            let s = *p;
+            while *p < b.len() && b[*p].is_ascii_digit() {
+                *p += 1;
+            }
+            *p - s
+        };
+        let mut p = self.pos;
+        if b[p] == b'-' {
+            p += 1;
+        }
+        if p < b.len() && b[p] == b'0' {
+            p += 1;
+        } else if digits(&mut p) == 0 {
+            return self.err("invalid number");
+        }
+        if p < b.len() && b[p] == b'.' {
+            p += 1;
+            if digits(&mut p) == 0 {
+                return self.err("invalid number");
+            }
+        }
+        if p < b.len() && (b[p] == b'e' || b[p] == b'E') {
+            p += 1;
+            if p < b.len() && (b[p] == b'+' || b[p] == b'-') {
+                p += 1;
+            }
+            if digits(&mut p) == 0 {
+                return self.err("invalid number");
+            }
+        }
+        self.pos = p;
+        match self.s[start..p].parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(Json::Num(v)),
+            _ => {
+                self.pos = start;
+                self.err("number out of range")
+            }
+        }
+    }
+
+    fn hex4(&mut self) -> Result<u32, ParseError> {
+        let h = self.s.get(self.pos..self.pos + 4).filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()));
+        match h {
+            Some(h) => {
+                self.pos += 4;
+                Ok(u32::from_str_radix(h, 16).expect("hex checked"))
+            }
+            None => self.err("invalid \\u escape"),
+        }
+    }
+
+    fn string(&mut self) -> Result<String, ParseError> {
+        self.expect(b'"')?;
+        let mut out = String::new();
+        loop {
+            let Some(c) = self.s[self.pos..].chars().next() else {
+                return self.err("unterminated string");
+            };
+            match c {
+                '"' => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                '\\' => {
+                    self.pos += 1;
+                    let Some(e) = self.peek() else { return self.err("unterminated string") };
+                    self.pos += 1;
+                    match e {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{08}'),
+                        b'f' => out.push('\u{0c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hi = self.hex4()?;
+                            let cp = if (0xD800..0xDC00).contains(&hi) {
+                                if !self.s[self.pos..].starts_with("\\u") {
+                                    return self.err("unpaired surrogate");
+                                }
+                                self.pos += 2;
+                                let lo = self.hex4()?;
+                                if !(0xDC00..0xE000).contains(&lo) {
+                                    return self.err("unpaired surrogate");
+                                }
+                                0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                            } else {
+                                hi
+                            };
+                            match char::from_u32(cp) {
+                                Some(ch) => out.push(ch),
+                                None => return self.err("invalid unicode escape"),
+                            }
+                        }
+                        _ => return self.err("invalid escape"),
+                    }
+                }
+                c if (c as u32) < 0x20 => return self.err("control character in string"),
+                c => {
+                    out.push(c);
+                    self.pos += c.len_utf8();
+                }
+            }
+        }
+    }
+}
+
+fn parse_json(s: &str) -> Result<Json, ParseError> {
+    let mut p = Parser { s, pos: 0 };
+    let v = p.value(0)?;
+    p.ws();
+    if p.pos != s.len() {
+        return p.err("trailing characters after document");
+    }
+    Ok(v)
+}
+
+// ---------------------------------------------------------------------------
+// Schema validation: JSON -> Document
+// ---------------------------------------------------------------------------
+
+type Map = BTreeMap<String, Json>;
+
+fn field(path: &str, key: &str) -> String {
+    format!("{path}.{key}")
+}
+
+fn as_obj<'a>(v: &'a Json, path: &str) -> Result<&'a Map, ParseError> {
+    match v {
+        Json::Obj(m) => Ok(m),
+        _ => Err(ParseError::new(path, "expected an object")),
+    }
+}
+
+fn as_arr<'a>(v: &'a Json, path: &str) -> Result<&'a [Json], ParseError> {
+    match v {
+        Json::Arr(a) => Ok(a),
+        _ => Err(ParseError::new(path, "expected an array")),
+    }
+}
+
+fn as_str<'a>(v: &'a Json, path: &str) -> Result<&'a str, ParseError> {
+    match v {
+        Json::Str(s) => Ok(s),
+        _ => Err(ParseError::new(path, "expected a string")),
+    }
+}
+
+fn as_num(v: &Json, path: &str) -> Result<f64, ParseError> {
+    match v {
+        Json::Num(n) => Ok(*n),
+        _ => Err(ParseError::new(path, "expected a number")),
+    }
+}
+
+fn as_bool(v: &Json, path: &str) -> Result<bool, ParseError> {
+    match v {
+        Json::Bool(b) => Ok(*b),
+        _ => Err(ParseError::new(path, "expected a boolean")),
+    }
+}
+
+fn req<'a>(m: &'a Map, key: &str, path: &str) -> Result<&'a Json, ParseError> {
+    m.get(key).ok_or_else(|| ParseError::new(field(path, key), "missing required field"))
+}
+
+fn only_keys(m: &Map, allowed: &[&str], path: &str) -> Result<(), ParseError> {
+    match m.keys().find(|k| !allowed.contains(&k.as_str())) {
+        Some(k) => Err(ParseError::new(field(path, k), "unknown field")),
+        None => Ok(()),
+    }
+}
+
+fn req_num(m: &Map, key: &str, path: &str) -> Result<f64, ParseError> {
+    as_num(req(m, key, path)?, &field(path, key))
+}
+
+fn parse_id(s: &str, path: &str) -> Result<NodeId, ParseError> {
+    if s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+        Ok(NodeId(u128::from_str_radix(s, 16).expect("hex checked")))
+    } else {
+        Err(ParseError::new(path, "expected a node id of 32 lowercase hex digits"))
+    }
+}
+
+fn parse_paint(v: &Json, path: &str) -> Result<Paint, ParseError> {
+    let m = as_obj(v, path)?;
+    let ty = as_str(req(m, "type", path)?, &field(path, "type"))?;
+    match ty {
+        "solid" => {
+            only_keys(m, &["type", "color"], path)?;
+            let cp = field(path, "color");
+            let c = as_obj(req(m, "color", path)?, &cp)?;
+            only_keys(c, &["r", "g", "b", "a"], &cp)?;
+            Ok(Paint::Solid(Rgba {
+                r: req_num(c, "r", &cp)?,
+                g: req_num(c, "g", &cp)?,
+                b: req_num(c, "b", &cp)?,
+                a: req_num(c, "a", &cp)?,
+            }))
+        }
+        "image" => {
+            only_keys(m, &["type", "hash"], path)?;
+            let hp = field(path, "hash");
+            let h = as_str(req(m, "hash", path)?, &hp)?;
+            if h.len() == 64 && h.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+                Ok(Paint::Image { hash: h.to_string() })
+            } else {
+                Err(ParseError::new(hp, "expected a SHA-256 hash of 64 lowercase hex digits"))
+            }
+        }
+        other => Err(ParseError::new(field(path, "type"), format!("unknown paint type \"{other}\""))),
+    }
+}
+
+fn parse_paints(v: &Json, path: &str) -> Result<Vec<Paint>, ParseError> {
+    as_arr(v, path)?.iter().enumerate().map(|(i, p)| parse_paint(p, &format!("{path}[{i}]"))).collect()
+}
+
+fn parse_strokes(v: &Json, path: &str) -> Result<Vec<Stroke>, ParseError> {
+    as_arr(v, path)?
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let p = format!("{path}[{i}]");
+            let m = as_obj(s, &p)?;
+            only_keys(m, &["paint", "width"], &p)?;
+            Ok(Stroke {
+                paint: parse_paint(req(m, "paint", &p)?, &field(&p, "paint"))?,
+                width: req_num(m, "width", &p)?,
+            })
+        })
+        .collect()
+}
+
+fn parse_text(v: &Json, path: &str) -> Result<TextProps, ParseError> {
+    let m = as_obj(v, path)?;
+    only_keys(m, &["align", "family", "letterSpacing", "lineHeight", "size", "string", "weight"], path)?;
+    let ap = field(path, "align");
+    let align = match as_str(req(m, "align", path)?, &ap)? {
+        "left" => TextAlign::Left,
+        "center" => TextAlign::Center,
+        "right" => TextAlign::Right,
+        other => return Err(ParseError::new(ap, format!("unknown alignment \"{other}\""))),
+    };
+    let w = req_num(m, "weight", path)?;
+    if w.fract() != 0.0 || !(0.0..=f64::from(u16::MAX)).contains(&w) {
+        return Err(ParseError::new(field(path, "weight"), "expected an integer from 0 to 65535"));
+    }
+    Ok(TextProps {
+        string: as_str(req(m, "string", path)?, &field(path, "string"))?.to_string(),
+        family: as_str(req(m, "family", path)?, &field(path, "family"))?.to_string(),
+        size: req_num(m, "size", path)?,
+        weight: w as u16,
+        line_height: req_num(m, "lineHeight", path)?,
+        letter_spacing: req_num(m, "letterSpacing", path)?,
+        align,
+    })
+}
+
+fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>), ParseError> {
+    let m = as_obj(v, path)?;
+    only_keys(
+        m,
+        &[
+            "children", "cornerRadius", "fills", "h", "kind", "locked", "name", "opacity", "strokes", "text",
+            "visible", "w", "x", "y",
+        ],
+        path,
+    )?;
+    let kp = field(path, "kind");
+    let kind = match as_str(req(m, "kind", path)?, &kp)? {
+        "frame" => NodeKind::Frame,
+        "rectangle" => NodeKind::Rectangle,
+        "ellipse" => NodeKind::Ellipse,
+        "text" => NodeKind::Text,
+        other => return Err(ParseError::new(kp, format!("unknown node kind \"{other}\""))),
+    };
+    let mut d = NodeData::new(id, kind, 0.0, 0.0, 0.0, 0.0);
+    d.x = req_num(m, "x", path)?;
+    d.y = req_num(m, "y", path)?;
+    d.w = req_num(m, "w", path)?;
+    d.h = req_num(m, "h", path)?;
+    d.name = as_str(req(m, "name", path)?, &field(path, "name"))?.to_string();
+    d.visible = as_bool(req(m, "visible", path)?, &field(path, "visible"))?;
+    d.locked = as_bool(req(m, "locked", path)?, &field(path, "locked"))?;
+    d.opacity = req_num(m, "opacity", path)?;
+    d.corner_radius = req_num(m, "cornerRadius", path)?;
+    d.fills = parse_paints(req(m, "fills", path)?, &field(path, "fills"))?;
+    d.strokes = parse_strokes(req(m, "strokes", path)?, &field(path, "strokes"))?;
+
+    match (kind == NodeKind::Text, m.get("text")) {
+        (true, Some(t)) => d.text = Some(parse_text(t, &field(path, "text"))?),
+        (true, None) => return Err(ParseError::new(field(path, "text"), "text nodes require text properties")),
+        (false, Some(_)) => {
+            return Err(ParseError::new(field(path, "text"), "only text nodes may have text properties"))
+        }
+        (false, None) => {}
+    }
+
+    let mut children = Vec::new();
+    match m.get("children") {
+        Some(c) => {
+            let cp = field(path, "children");
+            if kind != NodeKind::Frame {
+                return Err(ParseError::new(cp, "only frames may have children"));
+            }
+            for (i, c) in as_arr(c, &cp)?.iter().enumerate() {
+                let p = format!("{cp}[{i}]");
+                children.push(parse_id(as_str(c, &p)?, &p)?);
+            }
+        }
+        None if kind == NodeKind::Frame => {
+            return Err(ParseError::new(field(path, "children"), "missing required field"))
+        }
+        None => {}
+    }
+    Ok((d, children))
+}
+
+fn full_patch(d: &NodeData) -> PropPatch {
+    PropPatch {
+        name: Some(d.name.clone()),
+        x: Some(d.x),
+        y: Some(d.y),
+        w: Some(d.w),
+        h: Some(d.h),
+        visible: Some(d.visible),
+        locked: Some(d.locked),
+        opacity: Some(d.opacity),
+        fills: Some(d.fills.clone()),
+        strokes: Some(d.strokes.clone()),
+        corner_radius: Some(d.corner_radius),
+        text: None,
+    }
+}
+
+/// Parses and validates a Stratum_File. Nothing is modified on error.
+pub fn from_json(s: &str) -> Result<Document, ParseError> {
+    let top = parse_json(s)?;
+    let m = as_obj(&top, "$")?;
+
+    // Version first, so a newer file with a different schema reports the mismatch.
+    let vp = "formatVersion";
+    let ver = as_num(req(m, vp, "$").map_err(|_| ParseError::new(vp, "missing format version"))?, vp)?;
+    if ver.fract() != 0.0 || ver < 1.0 {
+        return Err(ParseError::new(vp, "expected a positive integer"));
+    }
+    if ver > FORMAT_VERSION as f64 {
+        return Err(ParseError::new(
+            vp,
+            format!("file format version {ver} is newer than the supported version {FORMAT_VERSION}"),
+        ));
+    }
+    only_keys(m, &["formatVersion", "nodes", "pages", "root"], "$")?;
+
+    let root_id = parse_id(as_str(req(m, "root", "$")?, "root")?, "root")?;
+    let nodes_json = as_obj(req(m, "nodes", "$")?, "nodes")?;
+
+    let mut parsed: BTreeMap<NodeId, (NodeData, Vec<NodeId>, String)> = BTreeMap::new();
+    for (key, v) in nodes_json {
+        let path = format!("nodes.{key}");
+        let id = parse_id(key, &path)?;
+        let (d, ch) = parse_node(id, v, &path)?;
+        parsed.insert(id, (d, ch, path));
+    }
+
+    let Some((root_data, _, root_path)) = parsed.get(&root_id) else {
+        return Err(ParseError::new("root", "root node is not present in nodes"));
+    };
+    if root_data.kind != NodeKind::Frame {
+        return Err(ParseError::new(field(root_path, "kind"), "root node must be a frame"));
+    }
+
+    let mut graph = SceneGraph::new(root_id);
+    graph
+        .apply(Op::SetProps { id: root_id, props: full_patch(root_data) })
+        .map_err(|e| ParseError::new(root_path.clone(), format!("{e:?}")))?;
+
+    // Preorder walk from the root, creating nodes parent-first.
+    let mut seen: HashSet<NodeId> = HashSet::new();
+    seen.insert(root_id);
+    let mut stack = vec![root_id];
+    while let Some(pid) = stack.pop() {
+        let (_, children, ppath) = &parsed[&pid];
+        for (i, cid) in children.iter().enumerate() {
+            let cpath = format!("{}.children[{i}]", ppath);
+            let Some((cdata, _, _)) = parsed.get(cid) else {
+                return Err(ParseError::new(cpath, "child id is not present in nodes"));
+            };
+            if !seen.insert(*cid) {
+                return Err(ParseError::new(cpath, "node appears more than once in the hierarchy"));
+            }
+            graph
+                .apply(Op::Create { node: cdata.clone(), parent: pid, index: i })
+                .map_err(|e| ParseError::new(cpath, format!("{e:?}")))?;
+            stack.push(*cid);
+        }
+    }
+    if let Some((_, _, path)) = parsed.iter().find(|(id, _)| !seen.contains(id)).map(|(_, v)| v) {
+        return Err(ParseError::new(path.clone(), "node is not reachable from the root"));
+    }
+
+    let pages_json = as_arr(req(m, "pages", "$")?, "pages")?;
+    let mut pages = Vec::new();
+    for (i, p) in pages_json.iter().enumerate() {
+        let path = format!("pages[{i}]");
+        let pm = as_obj(p, &path)?;
+        only_keys(pm, &["id", "name", "root"], &path)?;
+        let ip = field(&path, "id");
+        let rp = field(&path, "root");
+        let id = parse_id(as_str(req(pm, "id", &path)?, &ip)?, &ip)?;
+        let root = parse_id(as_str(req(pm, "root", &path)?, &rp)?, &rp)?;
+        if !graph.contains(root) {
+            return Err(ParseError::new(rp, "page root is not present in nodes"));
+        }
+        pages.push(Page { id, name: as_str(req(pm, "name", &path)?, &field(&path, "name"))?.to_string(), root });
+    }
+
+    Ok(Document { graph, pages })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Document {
+        let mut g = SceneGraph::new(NodeId(0));
+        let mut f = NodeData::new(NodeId(1), NodeKind::Frame, 0.0, -0.0, 200.0, 100.5);
+        f.name = "Card \"A\"\n".into();
+        f.fills.push(Paint::Solid(Rgba { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }));
+        g.apply(Op::Create { node: f, parent: NodeId(0), index: 0 }).unwrap();
+        let mut t = NodeData::new(NodeId(2), NodeKind::Text, 4.0, 5.0, 50.0, 12.0);
+        t.text = Some(TextProps {
+            string: "héllo".into(),
+            family: "Inter".into(),
+            size: 12.0,
+            weight: 400,
+            line_height: 1.25,
+            letter_spacing: 0.0,
+            align: TextAlign::Center,
+        });
+        g.apply(Op::Create { node: t, parent: NodeId(1), index: 0 }).unwrap();
+        let mut r = NodeData::new(NodeId(3), NodeKind::Rectangle, 1e-7, 1e21, 1.0, 1.0);
+        r.strokes.push(Stroke { paint: Paint::Image { hash: "a".repeat(64) }, width: 2.0 });
+        g.apply(Op::Create { node: r, parent: NodeId(0), index: 1 }).unwrap();
+        Document { graph: g, pages: vec![Page { id: NodeId(9), name: "Page 1".into(), root: NodeId(1) }] }
+    }
+
+    #[test]
+    fn round_trips_and_is_canonical() {
+        let doc = sample();
+        let json = to_canonical_json(&doc);
+        assert!(json.ends_with("}\n") && !json.contains('\r'));
+        let back = from_json(&json).unwrap();
+        // Negative zero normalizes to zero, so compare through a second serialization.
+        assert_eq!(to_canonical_json(&back), json);
+        assert_eq!(from_json(&to_canonical_json(&back)).unwrap(), back);
+        assert!(json.contains("\"y\": 0\n"));
+        assert!(json.contains("\"x\": 0.0000001,"));
+        assert!(json.contains("\"formatVersion\": 1,"));
+    }
+
+    #[test]
+    fn keys_are_sorted() {
+        let json = to_canonical_json(&sample());
+        let a = json.find("\"formatVersion\"").unwrap();
+        let b = json.find("\"nodes\"").unwrap();
+        let c = json.find("\"pages\"").unwrap();
+        assert!(a < b && b < c);
+    }
+
+    #[test]
+    fn rejects_newer_version() {
+        let e = from_json("{\"formatVersion\": 2}").unwrap_err();
+        assert_eq!(e.path, "formatVersion");
+        assert!(e.reason.contains("newer"));
+    }
+
+    #[test]
+    fn rejects_malformed_with_location() {
+        let e = from_json("{\n  \"formatVersion\": 1,\n").unwrap_err();
+        assert!(e.path.starts_with("line 3"));
+        let json = to_canonical_json(&sample()).replace("\"kind\": \"text\"", "\"kind\": \"blob\"");
+        let e = from_json(&json).unwrap_err();
+        assert!(e.path.ends_with(".kind"), "{e}");
+        let json = to_canonical_json(&sample()).replace("\"visible\": true", "\"visible\": 1");
+        assert!(from_json(&json).unwrap_err().path.ends_with(".visible"));
+    }
+
+    #[test]
+    fn rejects_dangling_and_unreachable_nodes() {
+        let json = to_canonical_json(&sample());
+        let child = id_str(NodeId(3));
+        let bad = json.replacen(&format!("\"{child}\""), &format!("\"{}\"", id_str(NodeId(77))), 1);
+        assert!(from_json(&bad).is_err());
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "stratum-render"
+description = "GPU renderer for Stratum Studio: vello on wgpu behind a RenderBackend trait."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+stratum-core = { path = "../stratum-core" }
+vello = "0.12.1"
+wgpu = "30"
+skrifa = "0.50"
+pollster = "0.4"
+thiserror = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+
+[dev-dependencies]
+memory-stats = "1.2.0"

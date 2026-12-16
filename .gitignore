@@ -1,0 +1,19 @@
+# Rust & Tauri compiled artifacts (the 12 GB folder)
+target/
+src-tauri/target/
+
+# Node / Frontend dependencies & builds
+node_modules/
+dist/
+build/
+
+# Local SQLite database & blob cache
+*.db
+*.db-wal
+*.db-shm
+blobs/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/

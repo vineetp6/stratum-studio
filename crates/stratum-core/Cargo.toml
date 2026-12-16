@@ -1,0 +1,19 @@
+[package]
+name = "stratum-core"
+description = "Pure Rust core of Stratum Studio: scene graph, ops, history, serialization. No GPU or UI dependencies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rstar = "0.14.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "canvas_50k"
+harness = false

@@ -1,20 +1,13 @@
 import { useCallback, useEffect, useRef } from "react";
-import { commands, events, type GestureStart, type GestureUpdate, type ResizeHandle, type Result } from "./bindings";
+import { commands, events, type GestureStart, type GestureUpdate, type ResizeHandle } from "./bindings";
 import { isCreationTool, normalizeRect, worldDelta, type CreationTool } from "./geometry";
 import { SelectionOverlay } from "./SelectionOverlay";
+import { ErrorToast } from "./ErrorToast";
+import { FrameCanvas } from "./FrameCanvas";
+import { safe, useErrorStore } from "./safe";
 import { Toolbar } from "./Toolbar";
 import { useViewStore, type Tool } from "./viewStore";
 import { screenToWorld, wheelZoomFactor } from "./viewport";
-
-/** Await a command; IPC failures and rejected commands are swallowed so the UI stays usable. */
-async function safe<T>(p: Promise<Result<T, unknown>>): Promise<T | undefined> {
-  try {
-    const r = await p;
-    return r.status === "ok" ? r.data : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 const TOOL_KEYS: Record<string, Tool> = {
   v: "select",
@@ -88,6 +81,34 @@ export function CanvasHost() {
     if (v) store.getState().setViewport(v);
   }, [store]);
 
+  const zoomButton = useCallback(
+    (factor: number) => {
+      const r = ref.current?.getBoundingClientRect();
+      store.getState().zoomAt((r?.width ?? 0) / 2, (r?.height ?? 0) / 2, factor);
+    },
+    [store],
+  );
+
+  // Backend menu events: zoom actions need view state, failures go to the toast.
+  useEffect(() => {
+    const offs: Array<() => void> = [];
+    let cancelled = false;
+    const keep = (p: Promise<() => void>) =>
+      p.then((u) => (cancelled ? u() : offs.push(u))).catch(() => {});
+    keep(
+      events.menuAction.listen((e) => {
+        if (e.payload.action === "zoom-in") zoomButton(1.25);
+        else if (e.payload.action === "zoom-out") zoomButton(1 / 1.25);
+        else if (e.payload.action === "zoom-to-fit") void zoomToFit();
+      }),
+    );
+    keep(events.commandFailed.listen((e) => useErrorStore.getState().report(e.payload.message)));
+    return () => {
+      cancelled = true;
+      offs.forEach((u) => u());
+    };
+  }, [zoomButton, zoomToFit]);
+
   // Wheel must be non-passive to preventDefault.
   useEffect(() => {
     const el = ref.current;
@@ -117,8 +138,8 @@ export function CanvasHost() {
         spaceDown.current = true;
         e.preventDefault();
       } else if (mod && e.key.toLowerCase() === "z") {
+        // Ctrl+Z and Ctrl+Shift+Z are Edit menu accelerators; the menu runs them.
         e.preventDefault();
-        void safe(e.shiftKey ? commands.redo() : commands.undo());
       } else if (mod && e.key.toLowerCase() === "y") {
         e.preventDefault();
         void safe(commands.redo());
@@ -264,11 +285,6 @@ export function CanvasHost() {
     }
   };
 
-  const zoomButton = (factor: number) => {
-    const r = ref.current?.getBoundingClientRect();
-    store.getState().zoomAt((r?.width ?? 0) / 2, (r?.height ?? 0) / 2, factor);
-  };
-
   const zoom = useViewStore((s) => s.viewport.zoom);
   const tool = useViewStore((s) => s.tool);
 
@@ -287,8 +303,10 @@ export function CanvasHost() {
       onPointerCancel={endDrag}
       onContextMenu={(e) => e.preventDefault()}
     >
+      <FrameCanvas host={ref} />
       <SelectionOverlay onHandleDown={onHandleDown} />
       <Toolbar />
+      <ErrorToast />
       <div
         className="absolute bottom-3 left-3 flex items-center gap-1 rounded bg-neutral-800 p-1 text-xs"
         onPointerDown={(e) => e.stopPropagation()}

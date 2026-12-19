@@ -153,6 +153,39 @@ fn install(app: &AppHandle, state: &State<'_, AppState>, session: Session) {
     drop(old);
 }
 
+/// File that marks a document directory.
+const DOCUMENT_FILE: &str = stratum_core::document::STORE_FILE;
+
+/// The most recently modified document directory under `documents_dir`, if any.
+pub(crate) fn most_recent_document(documents_dir: &std::path::Path) -> Option<PathBuf> {
+    std::fs::read_dir(documents_dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter_map(|dir| {
+            let modified = std::fs::metadata(dir.join(DOCUMENT_FILE)).and_then(|m| m.modified()).ok()?;
+            Some((modified, dir))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, dir)| dir)
+}
+
+/// Opens the most recent document from the app data directory, or creates a new one when
+/// none exists or the latest cannot be opened. Called once during setup.
+pub fn open_startup_document(app: &AppHandle) -> CommandResult<()> {
+    let state = app.state::<AppState>();
+    let documents = app.path().app_data_dir().map_err(failed)?.join("documents");
+    if let Some(dir) = most_recent_document(&documents) {
+        if let Ok(session) = Session::open(dir, save_failed_handler(app)) {
+            install(app, &state, session);
+            return Ok(());
+        }
+    }
+    let session = Session::create(new_document_dir(app)?, save_failed_handler(app)).map_err(failed)?;
+    install(app, &state, session);
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn new_document(app: AppHandle, state: State<'_, AppState>) -> CommandResult<()> {
@@ -421,6 +454,24 @@ pub fn set_viewport(
     Ok(())
 }
 
+/// Reports the canvas size in CSS pixels and the device pixel ratio. Resizes the render
+/// target to the matching pixel size and redraws.
+#[tauri::command]
+#[specta::specta]
+pub fn set_canvas_size(app: AppHandle, width: f64, height: f64, dpr: f64) -> CommandResult<()> {
+    crate::render::set_canvas_size(&app, width, height, dpr);
+    Ok(())
+}
+
+/// Returns the newest rendered frame (8-byte header of little-endian width and height,
+/// then RGBA8 rows), or an empty body if none is pending.
+#[tauri::command]
+#[specta::specta]
+pub fn take_frame(render: State<'_, crate::render::RenderState>) -> tauri::ipc::Response {
+    let frame = render.latest.lock().unwrap_or_else(|p| p.into_inner()).take();
+    tauri::ipc::Response::new(frame.map(|f| crate::render::encode_frame(&f)).unwrap_or_default())
+}
+
 /// Computes and applies the viewport that shows every node on a canvas of the given size.
 #[tauri::command]
 #[specta::specta]
@@ -450,4 +501,30 @@ pub fn import_image(app: AppHandle, state: State<'_, AppState>, path: String) ->
     let id = format!("{:032x}", id.0);
     let _ = SceneChanged { changed_ids: vec![id.clone()] }.emit(&app);
     Ok(id)
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::most_recent_document;
+    use std::time::{Duration, SystemTime};
+
+    fn make_doc(base: &std::path::Path, name: &str, age_secs: u64) {
+        let dir = base.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = std::fs::File::create(dir.join(super::DOCUMENT_FILE)).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(age_secs)).unwrap();
+    }
+
+    #[test]
+    fn picks_newest_document_or_none() {
+        let base = std::env::temp_dir().join(format!("stratum-startup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(most_recent_document(&base).is_none());
+        std::fs::create_dir_all(base.join("empty-dir")).unwrap();
+        assert!(most_recent_document(&base).is_none());
+        make_doc(&base, "old", 100);
+        make_doc(&base, "new", 10);
+        assert_eq!(most_recent_document(&base).unwrap(), base.join("new"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

@@ -589,6 +589,81 @@
         "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
         "timestamp": 1797364011770
       }
+    ],
+    "17.1 Open a document at startup and surface command errors": [
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797705883219
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797705897479
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797706451042
+      }
+    ],
+    "17.2 Show rendered frames in the window": [
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797705883402
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797706468960
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797706722507
+      }
+    ],
+    "17.3 Add the application menu": [
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797705883497
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797706736196
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797707116222
+      }
+    ],
+    "18. Checkpoint: usable app": [
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797705883559
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797707129990
+      },
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797707355730
+      }
+    ],
+    "17. Make the desktop app usable end to end": [
+      {
+        "executionId": "8fe88db3-8efb-4205-ab19-38bd690856e0",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797707116324
+      }
     ]
   }
 }

@@ -179,6 +179,25 @@ async zoomToFit(screenW: number, screenH: number) : Promise<Result<ViewportState
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Reports the canvas size in CSS pixels and the device pixel ratio. Resizes the render
+ * target to the matching pixel size and redraws.
+ */
+async setCanvasSize(width: number, height: number, dpr: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_canvas_size", { width, height, dpr }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Returns the newest rendered frame (8-byte header of little-endian width and height,
+ * then RGBA8 rows), or an empty body if none is pending.
+ */
+async takeFrame() : Promise<TAURI_RESPONSE> {
+    return await TAURI_INVOKE("take_frame");
+},
 async importImage(path: string) : Promise<Result<string, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_image", { path }) };
@@ -251,13 +270,19 @@ async selectedProps() : Promise<Result<NodeProps[], CommandError>> {
 
 
 export const events = __makeEvents__<{
+commandFailed: CommandFailed,
+frameReady: FrameReady,
 gpuUnavailable: GpuUnavailable,
+menuAction: MenuAction,
 missingAsset: MissingAsset,
 saveFailed: SaveFailed,
 sceneChanged: SceneChanged,
 selectionChanged: SelectionChanged
 }>({
+commandFailed: "command-failed",
+frameReady: "frame-ready",
 gpuUnavailable: "gpu-unavailable",
+menuAction: "menu-action",
 missingAsset: "missing-asset",
 saveFailed: "save-failed",
 sceneChanged: "scene-changed",
@@ -271,6 +296,14 @@ selectionChanged: "selection-changed"
 /** user-defined types **/
 
 export type CommandError = { type: "NotImplemented"; message: string } | { type: "Failed"; message: string }
+/**
+ * A menu action failed (for example a file dialog command); show the message to the user.
+ */
+export type CommandFailed = { message: string }
+/**
+ * A new frame is ready; fetch it with the `take_frame` command.
+ */
+export type FrameReady = { width: number; height: number }
 /**
  * What the frontend draws while a gesture runs.
  */
@@ -328,6 +361,11 @@ index: number; depth: number; name: string; kind: string; visible: boolean; lock
 is_container: boolean; child_count: number }
 export type MarqueeRect = { x: number; y: number; w: number; h: number }
 /**
+ * A menu action that needs view state; the frontend performs it. `action` is `zoom-in`,
+ * `zoom-out` or `zoom-to-fit`.
+ */
+export type MenuAction = { action: string }
+/**
  * A blob referenced by a node is missing from the Blob_Store.
  */
 export type MissingAsset = { node_id: string; hash: string }
@@ -370,6 +408,7 @@ export type SceneChanged = { changed_ids: string[] }
  */
 export type SelectionChanged = { selected_ids: string[] }
 export type StrokeInfo = { paint: PaintInfo; width: number }
+export type TAURI_RESPONSE = null
 /**
  * Camera state sent by the frontend.
  */

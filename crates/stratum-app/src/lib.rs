@@ -5,6 +5,7 @@ pub mod editing;
 pub mod events;
 pub mod inspector;
 pub mod layers;
+pub mod menu;
 pub mod render;
 
 use specta_typescript::Typescript;
@@ -33,6 +34,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::redo,
             commands::set_viewport,
             commands::zoom_to_fit,
+            commands::set_canvas_size,
+            commands::take_frame,
             commands::import_image,
             layers::layer_tree,
             layers::get_selection,
@@ -47,6 +50,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             events::SaveFailed,
             events::GpuUnavailable,
             events::MissingAsset,
+            events::FrameReady,
+            events::CommandFailed,
+            events::MenuAction,
         ])
 }
 
@@ -69,13 +75,19 @@ pub fn run() {
     export_bindings(&builder);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
+            menu::install(app.handle())?;
             tauri::Manager::manage(app, commands::AppState::default());
             // A GPU failure is reported through gpu-unavailable; the app keeps running.
             let render = render::start_app_render(app.handle());
             tauri::Manager::manage(app, render);
+            // Without an open document every edit command fails, so open one now.
+            if let Err(e) = commands::open_startup_document(app.handle()) {
+                eprintln!("could not open a document at startup: {e:?}");
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

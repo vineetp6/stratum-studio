@@ -177,6 +177,24 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
 - [x] 16. Final checkpoint
   - Ensure all tests pass and benchmarks meet the targets on the Reference_Machine, ask the user if questions arise.
 
+- [x] 17. Make the desktop app usable end to end
+  - [x] 17.1 Open a document at startup and surface command errors
+    - On launch, reopen the most recent document from the app data directory, or create a new one if none exists, so edit commands no longer fail with "no document is open"
+    - Show failed commands in the UI (status bar or toast) instead of silently swallowing them in `safe()`
+    - Confirm that creating a frame, rectangle, ellipse or text node adds it to the LayersPanel and Inspector
+    - _Requirements: 4.4, 8.1, 10.2, 14.1_
+  - [x] 17.2 Show rendered frames in the window
+    - The renderer currently draws to a headless target that is never displayed; present each frame on the canvas behind the selection overlay
+    - Resize the render target to the canvas size and device pixel ratio, and redraw on scene, viewport and resize changes
+    - _Requirements: 1.4, 2.1, 2.2, 3.1, 3.2_
+  - [x] 17.3 Add the application menu
+    - File: New, Open, Import .stratum, Export .stratum, Import image, using native file dialogs
+    - Edit: Undo, Redo, Delete; View: Zoom in, Zoom out, Zoom to fit
+    - _Requirements: 3.4, 11.1, 11.2, 13.3, 14.1, 14.2, 14.3, 14.4_
+
+- [x] 18. Checkpoint: usable app
+  - Ensure all tests pass and the app draws, lists layers and shows the menu when run with `tauri dev`, ask the user if questions arise.
+
 ## Task Dependency Graph
 
 ```json
@@ -191,7 +209,11 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
     { "id": 6, "tasks": ["12.2", "12.3", "13.1", "14.1"] },
     { "id": 7, "tasks": ["12.4", "13.2", "13.3", "13.4", "14.2", "15.1"] },
     { "id": 8, "tasks": ["15.2"] },
-    { "id": 9, "tasks": ["16"] }
+    { "id": 9, "tasks": ["16"] },
+    { "id": 10, "tasks": ["17.1"] },
+    { "id": 11, "tasks": ["17.2"] },
+    { "id": 12, "tasks": ["17.3"] },
+    { "id": 13, "tasks": ["18"] }
   ]
 }
 ```

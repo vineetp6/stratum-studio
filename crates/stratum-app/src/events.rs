@@ -35,3 +35,23 @@ pub struct MissingAsset {
     pub node_id: String,
     pub hash: String,
 }
+
+/// A new frame is ready; fetch it with the `take_frame` command.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct FrameReady {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A menu action failed (for example a file dialog command); show the message to the user.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct CommandFailed {
+    pub message: String,
+}
+
+/// A menu action that needs view state; the frontend performs it. `action` is `zoom-in`,
+/// `zoom-out` or `zoom-to-fit`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct MenuAction {
+    pub action: String,
+}

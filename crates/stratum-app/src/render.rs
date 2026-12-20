@@ -156,13 +156,17 @@ pub fn redraw(app: &AppHandle) {
     viewport.zoom *= dpr;
     viewport.offset.x *= dpr;
     viewport.offset.y *= dpr;
-    let snapshot = {
+    let mut snapshot = {
         let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
         match guard.as_ref() {
             Some(s) => RenderSnapshot::build(&s.graph, &viewport, size),
             None => return,
         }
     };
+    // The text editor overlay shows the node being edited; do not draw it underneath.
+    if let Some(editing) = *state.editing_text.lock().unwrap_or_else(|p| p.into_inner()) {
+        snapshot.nodes.retain(|n| n.id != editing);
+    }
     if let Some(t) = render.thread.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
         let _ = t.submit(snapshot, viewport);
     };

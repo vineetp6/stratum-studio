@@ -4,6 +4,21 @@ import { useViewStore } from "./viewStore";
 
 type NumKey = "x" | "y" | "w" | "h" | "corner_radius";
 
+/** Families the renderer can draw. Only the bundled Noto Sans exists; others fall back to it. */
+export const FONT_FAMILIES = ["Noto Sans"];
+const WEIGHTS: [number, string][] = [
+  [100, "Thin"],
+  [200, "Extra Light"],
+  [300, "Light"],
+  [400, "Regular"],
+  [500, "Medium"],
+  [600, "Semi Bold"],
+  [700, "Bold"],
+  [800, "Extra Bold"],
+  [900, "Black"],
+];
+const ALIGNS = ["left", "center", "right"] as const;
+
 /** The shared value of `get` across nodes, or `undefined` when they differ. */
 function common<T>(nodes: NodeProps[], get: (n: NodeProps) => T): T | undefined {
   const first = get(nodes[0]);
@@ -174,6 +189,12 @@ export function Inspector() {
       .catch(() => {});
   };
 
+  const textNodes = nodes.every((n) => n.text) ? nodes : null;
+  const ts = <T,>(get: (t: NonNullable<NodeProps["text"]>) => T) => (textNodes ? common(textNodes, (n) => get(n.text!)) : undefined);
+  const family = ts((t) => t.font_family);
+  const weight = ts((t) => t.font_weight);
+  const align = ts((t) => t.text_align);
+
   return (
     <div className="flex flex-col gap-2" data-testid="inspector">
       <div className="text-xs text-neutral-400">{nodes.length === 1 ? nodes[0].kind : `${nodes.length} selected`}</div>
@@ -246,6 +267,57 @@ export function Inspector() {
           min={0}
           onCommit={(v) => patchEach((n) => ({ strokes: withFirst(n.strokes, { ...n.strokes[0], width: v }) }))}
         />
+      )}
+      {textNodes && (
+        <div className="flex flex-col gap-1" data-testid="inspector-text">
+          <div className="text-xs text-neutral-400">Text</div>
+          <label className="flex items-center gap-1 text-xs">
+            <span className="w-14 text-neutral-400">Font</span>
+            <select
+              aria-label="Font family"
+              className="w-full rounded bg-neutral-800 px-1 py-0.5"
+              value={family ?? ""}
+              onChange={(e) => patchAll({ font_family: e.target.value })}
+            >
+              {family === undefined && <option value="" disabled>Mixed</option>}
+              {family !== undefined && !FONT_FAMILIES.includes(family) && <option value={family}>{family} (unavailable)</option>}
+              {FONT_FAMILIES.map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-1 text-xs">
+            <span className="w-14 text-neutral-400">Weight</span>
+            <select
+              aria-label="Font weight"
+              className="w-full rounded bg-neutral-800 px-1 py-0.5"
+              value={weight === undefined ? "" : String(weight)}
+              onChange={(e) => patchAll({ font_weight: Number(e.target.value) })}
+            >
+              {weight === undefined && <option value="" disabled>Mixed</option>}
+              {WEIGHTS.map(([w, name]) => (
+                <option key={w} value={w}>{name}</option>
+              ))}
+            </select>
+          </label>
+          <NumberField label="Size" value={ts((t) => t.font_size)} min={0.1} max={1000} onCommit={(v) => patchAll({ font_size: v })} />
+          <NumberField label="Line height" value={ts((t) => t.line_height)} min={0.1} onCommit={(v) => patchAll({ line_height: v })} />
+          <NumberField label="Spacing" value={ts((t) => t.letter_spacing)} onCommit={(v) => patchAll({ letter_spacing: v })} />
+          <div className="flex items-center gap-1 text-xs" role="group" aria-label="Text alignment">
+            <span className="w-14 text-neutral-400">Align</span>
+            {ALIGNS.map((a) => (
+              <button
+                key={a}
+                aria-label={`Align ${a}`}
+                aria-pressed={align === a}
+                className={`rounded px-2 py-0.5 ${align === a ? "bg-blue-600" : "bg-neutral-800"}`}
+                onClick={() => align !== a && patchAll({ text_align: a })}
+              >
+                {a[0].toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );

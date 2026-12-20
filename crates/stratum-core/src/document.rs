@@ -204,6 +204,18 @@ impl Session {
         Ok(())
     }
 
+    /// Duplicates `ids` with their subtrees as one history entry. Copies sit directly above
+    /// their originals, shifted by `offset`. Returns the new top-level ids (empty, and no
+    /// history entry, if nothing was duplicated).
+    pub fn duplicate(&mut self, ids: &[NodeId], offset: (f64, f64)) -> Result<Vec<NodeId>, DocumentError> {
+        let (ops, new_ids) = crate::scene::duplicate_ops(&self.graph, ids, offset, new_node_id);
+        if ops.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.apply(Op::Batch(ops))?;
+        Ok(new_ids)
+    }
+
     /// Opens a history gesture. Edits made through gesture handlers collapse to one entry.
     pub fn begin_gesture(&mut self) {
         self.history.begin_gesture();
@@ -555,6 +567,85 @@ mod tests {
         fs::write(&txt, "hello").unwrap();
         assert!(matches!(s.import_image(&txt), Err(DocumentError::UnsupportedImage(_))));
         assert_eq!(s.graph.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn add(s: &mut Session, kind: NodeKind, parent: NodeId, x: f64) -> NodeId {
+        let mut d = NodeData::new(new_node_id(), kind, x, 5.0, 20.0, 10.0);
+        d.name = format!("n{x}");
+        d.fills = vec![Paint::Image { hash: "abc".into() }];
+        let id = d.id;
+        let index = s.graph.children(parent).len();
+        s.apply(Op::Create { node: d, parent, index }).unwrap();
+        id
+    }
+
+    /// Structure of a subtree without ids: (data with id cleared, children).
+    fn shape(g: &SceneGraph, id: NodeId) -> (NodeData, Vec<(NodeData, usize)>) {
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            let mut d = g.get(n).unwrap().clone();
+            d.id = NodeId(0);
+            out.push((d, g.children(n).len()));
+            stack.extend(g.children(n).iter().rev());
+        }
+        (out[0].0.clone(), out)
+    }
+
+    #[test]
+    fn duplicate_copies_subtrees_above_originals_with_undo_and_reopen() {
+        let dir = temp_dir("dup");
+        let mut s = Session::create(dir.join("doc"), |_| {}).unwrap();
+        let root = s.graph.root();
+        let a = add(&mut s, NodeKind::Frame, root, 0.0);
+        let a1 = add(&mut s, NodeKind::Rectangle, a, 1.0);
+        let b = add(&mut s, NodeKind::Rectangle, root, 50.0);
+        let c = add(&mut s, NodeKind::Ellipse, root, 80.0);
+        let before = s.graph.clone();
+        let entries = s.history.undo_entries().len();
+
+        // Nested selection (a and a1) normalises to a; unknown ids and the root are skipped.
+        let new = s.duplicate(&[a1, a, b, root, NodeId(999)], (10.0, 10.0)).unwrap();
+        assert_eq!(new.len(), 2);
+        assert_eq!(s.history.undo_entries().len(), entries + 1);
+        let kids = s.graph.children(root).to_vec();
+        assert_eq!(kids, vec![a, new[0], b, new[1], c]);
+        assert_ne!(new[0], new[1]);
+        assert_eq!(s.graph.len(), before.len() + 3);
+
+        // Same data except ids and the offset of top-level copies.
+        let (orig, copy) = (shape(&s.graph, a), shape(&s.graph, new[0]));
+        assert_eq!(copy.1.len(), 2);
+        assert_eq!((copy.0.x, copy.0.y), (orig.0.x + 10.0, orig.0.y + 10.0));
+        assert_eq!(copy.1[1], orig.1[1]);
+        assert_eq!(s.graph.children(new[0]).len(), 1);
+        assert_ne!(s.graph.children(new[0])[0], a1);
+        let mut o = orig.0.clone();
+        o.x += 10.0;
+        o.y += 10.0;
+        assert_eq!(copy.0, o);
+
+        let after = s.graph.clone();
+        assert!(s.undo());
+        assert_eq!(s.graph, before);
+        assert!(s.redo());
+        assert_eq!(s.graph, after);
+
+        s.flush().unwrap();
+        drop(s);
+        let s = Session::open(dir.join("doc"), |_| {}).unwrap();
+        assert_eq!(s.graph, after);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_of_nothing_adds_no_history() {
+        let dir = temp_dir("dup-none");
+        let mut s = Session::create(dir.join("doc"), |_| {}).unwrap();
+        let root = s.graph.root();
+        assert!(s.duplicate(&[root], (1.0, 1.0)).unwrap().is_empty());
+        assert!(s.history.undo_entries().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -27,6 +27,7 @@ const props = (id: string, over: Partial<NodeProps> = {}): NodeProps => ({
   inner_ratio: 0.382,
   fills: [{ kind: "solid", color: "#ff0000ff", hash: null }],
   strokes: [],
+  text: null,
   ...over,
 });
 
@@ -124,5 +125,56 @@ describe("Inspector", () => {
         { node_id: "a", json: '{"strokes":[{"paint":{"kind":"solid","color":"#000000"},"width":1}]}' },
       ]),
     );
+  });
+
+  const textStyle = { font_family: "Noto Sans", font_size: 16, font_weight: 400, line_height: 1.2, letter_spacing: 0, text_align: "left" };
+
+  it("hides the Text section for non-text nodes", async () => {
+    select([props("a")]);
+    render(<Inspector />);
+    await screen.findByLabelText("X");
+    expect(screen.queryByTestId("inspector-text")).toBeNull();
+  });
+
+  it("patches text properties from the Text section", async () => {
+    select([props("t", { kind: "text", text: textStyle })]);
+    render(<Inspector />);
+    const size = (await screen.findByLabelText("Size")) as HTMLInputElement;
+    expect(size.value).toBe("16");
+    expect((screen.getByLabelText("Font weight") as HTMLSelectElement).value).toBe("400");
+    const last = () => m.setProps.mock.calls[m.setProps.mock.calls.length - 1][0];
+
+    fireEvent.change(size, { target: { value: "24" } });
+    fireEvent.keyDown(size, { key: "Enter" });
+    expect(last()).toEqual([{ node_id: "t", json: '{"font_size":24}' }]);
+
+    fireEvent.change(screen.getByLabelText("Font weight"), { target: { value: "700" } });
+    expect(last()).toEqual([{ node_id: "t", json: '{"font_weight":700}' }]);
+
+    fireEvent.change(screen.getByLabelText("Font family"), { target: { value: "Noto Sans" } });
+    expect(last()).toEqual([{ node_id: "t", json: '{"font_family":"Noto Sans"}' }]);
+
+    const lh = screen.getByLabelText("Line height");
+    fireEvent.change(lh, { target: { value: "1.5" } });
+    fireEvent.keyDown(lh, { key: "Enter" });
+    expect(last()).toEqual([{ node_id: "t", json: '{"line_height":1.5}' }]);
+
+    const ls = screen.getByLabelText("Spacing");
+    fireEvent.change(ls, { target: { value: "-1" } });
+    fireEvent.keyDown(ls, { key: "Enter" });
+    expect(last()).toEqual([{ node_id: "t", json: '{"letter_spacing":-1}' }]);
+
+    fireEvent.click(screen.getByLabelText("Align center"));
+    expect(last()).toEqual([{ node_id: "t", json: '{"text_align":"center"}' }]);
+  });
+
+  it("rejects an invalid size locally", async () => {
+    select([props("t", { kind: "text", text: textStyle })]);
+    render(<Inspector />);
+    const size = (await screen.findByLabelText("Size")) as HTMLInputElement;
+    fireEvent.change(size, { target: { value: "0" } });
+    fireEvent.keyDown(size, { key: "Enter" });
+    expect(m.setProps).not.toHaveBeenCalled();
+    expect(size.value).toBe("16");
   });
 });

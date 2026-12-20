@@ -168,6 +168,7 @@ fn golden_text() {
         line_height: 1.2,
         letter_spacing: 0.0,
         align: TextAlign::Left,
+        auto_width: false,
     });
     check("text", n);
 }

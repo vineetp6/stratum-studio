@@ -215,6 +215,58 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
 - [x] 20. Checkpoint: toolbar and design panel
   - Ensure all tests pass, ask the user if questions arise.
 
+- [x] 21. Fix the text tool
+  - [x] 21.1 Edit text in place on the canvas
+    - Confirm the renderer draws text glyphs from `TextProps` (font loading, size, colour, wrapping); implement glyph drawing if it is missing
+    - After a click or drag with the Text tool, open an editor overlay on the new node that matches its position, font, size and zoom, and focus it
+    - Commit the string through `set_props` on blur, Escape or Ctrl+Enter as one undoable edit; delete the node if the committed string is empty
+    - A click creates auto-width text; a drag creates a fixed-width box that wraps
+    - Double-click an existing text node, or press Enter with one selected, to edit it again
+    - Canvas shortcuts (tool keys, Delete, Backspace) must not fire while the editor is focused
+    - _Requirements: 2.1, 4.4, 5.8, 11.1_
+  - [x] 21.2 Add text properties to the Inspector
+    - Font family, size, weight, line height, letter spacing and alignment, each undoable
+    - _Requirements: 5.8, 11.1_
+
+- [x] 22. Pen and pencil tools
+  - [x] 22.1 Add a vector path node kind
+    - `NodeKind::Vector` with path data (move, line, cubic and close commands) in node-local coordinates, plus a closed flag
+    - Serializer and schema support with old files still loading, SQLite store support, fill and stroke rendering, and hit testing by stroke distance for open paths and containment for closed ones
+    - Resizing a vector node scales its path to the new bounds
+    - _Requirements: 2.1, 4.4, 5.1, 5.5, 12.1, 12.7_
+  - [ ]* 22.2 Write property test for vector path serialization
+    - **Property 27: Vector path serialization round trip**
+    - **Validates: Requirements 12.7**
+  - [x] 22.3 Implement the Pen tool
+    - Click adds a corner point; click and drag adds a point with mirrored Bezier handles
+    - Clicking the first point closes the path; Enter or Escape finishes an open path; Backspace removes the last point
+    - Show a live preview of the path and the next segment while drawing; the finished path is one undoable edit
+    - _Requirements: 4.4, 11.1_
+  - [x] 22.4 Implement the Pencil tool
+    - Capture the pointer path while dragging, simplify it (Ramer-Douglas-Peucker) and fit smooth cubic segments, then create an open stroked vector node
+    - Show the stroke live while drawing; the finished stroke is one undoable edit
+    - _Requirements: 4.4, 11.1_
+  - [x] 22.5 Add the tools to the toolbar
+    - Pen dropdown in the bottom toolbar with Pen (P) and Pencil (Shift+P), remembering the last choice
+    - A Draw/Design mode toggle at the right end of the toolbar: Design mode shows the current tools; Draw mode shows Move, Pencil, a stroke colour picker and a stroke width picker
+    - _Requirements: 4.4, 9.1_
+
+- [x] 23. Duplicate with Alt-drag
+  - [x] 23.1 Implement duplication in `stratum-core`
+    - Deep-copy the selected nodes and their subtrees with fresh ids, placed directly above each original under the same parent
+    - _Requirements: 4.2, 4.4_
+  - [ ]* 23.2 Write property test for duplication
+    - **Property 28: Duplicate copies the subtree with fresh ids**
+    - **Validates: Requirements 4.2, 4.4**
+  - [x] 23.3 Duplicate on Alt-drag and add Duplicate commands
+    - Holding Alt when a move starts duplicates the selection, selects the copies and moves them; the original stays in place, and undo removes the copies in one step
+    - Show a duplicate cursor while Alt is held over a selected node
+    - Add Edit > Duplicate (Ctrl+D), which duplicates the selection with a small offset
+    - _Requirements: 5.4, 11.1, 11.3_
+
+- [x] 24. Checkpoint: text, pen, pencil and duplicate
+  - Ensure all tests pass, ask the user if questions arise.
+
 ## Task Dependency Graph
 
 ```json
@@ -238,7 +290,16 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
     { "id": 15, "tasks": ["19.2"] },
     { "id": 16, "tasks": ["19.3"] },
     { "id": 17, "tasks": ["19.4"] },
-    { "id": 18, "tasks": ["20"] }
+    { "id": 18, "tasks": ["20"] },
+    { "id": 19, "tasks": ["21.1"] },
+    { "id": 20, "tasks": ["21.2"] },
+    { "id": 21, "tasks": ["22.1"] },
+    { "id": 22, "tasks": ["22.2", "22.3"] },
+    { "id": 23, "tasks": ["22.4"] },
+    { "id": 24, "tasks": ["22.5"] },
+    { "id": 25, "tasks": ["23.1"] },
+    { "id": 26, "tasks": ["23.2", "23.3"] },
+    { "id": 27, "tasks": ["24"] }
   ]
 }
 ```

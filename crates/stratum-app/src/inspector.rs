@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 use specta::Type;
-use stratum_core::scene::{NodeData, NodeKind, Paint, Rgba, Stroke};
+use stratum_core::scene::{NodeData, NodeKind, Paint, Rgba, Stroke, TextAlign};
 use tauri::State;
 
 use crate::commands::{failed, format_id, lock_selection, lock_session, parse_id, AppState, CommandResult, NodeIdString};
@@ -27,6 +27,18 @@ pub struct StrokeInfo {
     pub width: f64,
 }
 
+/// Text style of a text node. `text_align` is `left`, `center` or `right`.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct TextStyleInfo {
+    pub font_family: String,
+    pub font_size: f64,
+    pub font_weight: u32,
+    /// Line height as a multiple of the size.
+    pub line_height: f64,
+    pub letter_spacing: f64,
+    pub text_align: String,
+}
+
 /// The Inspector-visible properties of one node.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct NodeProps {
@@ -44,6 +56,8 @@ pub struct NodeProps {
     pub inner_ratio: f64,
     pub fills: Vec<PaintInfo>,
     pub strokes: Vec<StrokeInfo>,
+    /// Present for text nodes.
+    pub text: Option<TextStyleInfo>,
 }
 
 fn channel(v: f64) -> u8 {
@@ -73,6 +87,7 @@ pub fn node_props(d: &NodeData) -> NodeProps {
         NodeKind::Arrow => "arrow",
         NodeKind::Polygon => "polygon",
         NodeKind::Star => "star",
+        NodeKind::Vector => "vector",
         }
         .into(),
         x: d.x,
@@ -85,6 +100,19 @@ pub fn node_props(d: &NodeData) -> NodeProps {
         inner_ratio: d.inner_ratio,
         fills: d.fills.iter().map(paint_info).collect(),
         strokes: d.strokes.iter().map(|s| StrokeInfo { paint: paint_info(&s.paint), width: s.width }).collect(),
+        text: d.text.as_ref().filter(|_| d.kind == NodeKind::Text).map(|t| TextStyleInfo {
+            font_family: t.family.clone(),
+            font_size: t.size,
+            font_weight: u32::from(t.weight),
+            line_height: t.line_height,
+            letter_spacing: t.letter_spacing,
+            text_align: match t.align {
+                TextAlign::Left => "left",
+                TextAlign::Center => "center",
+                TextAlign::Right => "right",
+            }
+            .into(),
+        }),
     }
 }
 
@@ -111,7 +139,7 @@ pub fn selected_props(state: State<'_, AppState>) -> CommandResult<Vec<NodeProps
     get_node_props(state, ids)
 }
 
-fn parse_hex(s: &str) -> CommandResult<Rgba> {
+pub(crate) fn parse_hex(s: &str) -> CommandResult<Rgba> {
     let h = s.strip_prefix('#').ok_or_else(|| failed(format!("invalid color `{s}`")))?;
     if !(h.len() == 6 || h.len() == 8) || !h.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(failed(format!("invalid color `{s}`")));

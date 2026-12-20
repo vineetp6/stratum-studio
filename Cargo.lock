@@ -3631,6 +3631,7 @@ name = "stratum-core"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "kurbo",
  "rstar",
  "rusqlite",
  "serde_json",

@@ -43,6 +43,7 @@ fn kind_name(k: NodeKind) -> &'static str {
         NodeKind::Arrow => "arrow",
         NodeKind::Polygon => "polygon",
         NodeKind::Star => "star",
+        NodeKind::Vector => "vector",
     }
 }
 

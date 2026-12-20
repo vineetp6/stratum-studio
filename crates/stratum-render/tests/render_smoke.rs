@@ -60,6 +60,7 @@ fn draws_shapes_text_opacity_and_subpixel_edges() {
         line_height: 1.2,
         letter_spacing: 0.0,
         align: TextAlign::Left,
+        auto_width: false,
     });
     add(&mut g, t);
 
@@ -185,6 +186,48 @@ fn draws_line_arrow_polygon_and_star() {
     assert_eq!(px(&f, 52, 32), BG, "triangle corner is empty");
     assert_eq!(px(&f, 19, 84), [0, 255, 0, 255], "star interior");
     assert_eq!(px(&f, 6, 71), BG, "star bounding-box corner is empty");
+}
+
+#[test]
+fn draws_vector_paths_scaled_to_their_bounds() {
+    use stratum_core::vector::{PathCmd, VectorPath};
+    let mut backend = match VelloBackend::new_headless(100, 100) {
+        Ok(b) => b,
+        Err(RenderError::NoAdapter { .. }) => {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let mut g = SceneGraph::new(NodeId(0));
+    // Closed filled triangle, natural size 20x20 drawn into 40x40 bounds.
+    let mut a = NodeData::new(NodeId(1), NodeKind::Vector, 5.0, 5.0, 40.0, 40.0);
+    a.path = Some(VectorPath {
+        cmds: vec![PathCmd::MoveTo((0.0, 0.0)), PathCmd::LineTo((20.0, 0.0)), PathCmd::LineTo((0.0, 20.0)), PathCmd::Close],
+        width: 20.0,
+        height: 20.0,
+    });
+    a.fills = vec![solid(1.0, 0.0, 0.0)];
+    add(&mut g, a);
+    // Open stroked curve: unfilled even though it has a fill.
+    let mut b = NodeData::new(NodeId(2), NodeKind::Vector, 50.0, 60.0, 40.0, 20.0);
+    b.path = Some(VectorPath {
+        cmds: vec![PathCmd::MoveTo((0.0, 10.0)), PathCmd::LineTo((20.0, 10.0)), PathCmd::LineTo((20.0, 0.0))],
+        width: 20.0,
+        height: 10.0,
+    });
+    b.fills = vec![solid(0.0, 1.0, 0.0)];
+    b.strokes = vec![Stroke { paint: solid(0.0, 0.0, 0.0), width: 4.0 }];
+    add(&mut g, b);
+    let vp = Viewport::default();
+    let snap = RenderSnapshot::build(&g, &vp, Size::new(100.0, 100.0));
+    backend.draw(&snap, &vp).unwrap();
+    let f = backend.read_pixels().unwrap();
+    assert_eq!(px(&f, 15, 15), [255, 0, 0, 255], "scaled triangle interior");
+    assert_eq!(px(&f, 40, 40), BG, "beyond the triangle hypotenuse");
+    // Natural y 10 of height 10 -> bottom of the bounds (y = 80), natural x 20 -> x = 90.
+    assert_eq!(px(&f, 70, 79), [0, 0, 0, 255], "scaled stroke");
+    assert_eq!(px(&f, 70, 70), BG, "open path is not filled");
 }
 
 fn frame_with_page(page: PageSettings) -> Option<stratum_render::Frame> {

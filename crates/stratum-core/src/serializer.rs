@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
+use crate::vector::{PathCmd, VectorPath};
 use crate::scene::{
     NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
 };
@@ -155,6 +156,7 @@ fn kind_str(k: NodeKind) -> &'static str {
         NodeKind::Arrow => "arrow",
         NodeKind::Polygon => "polygon",
         NodeKind::Star => "star",
+        NodeKind::Vector => "vector",
     }
 }
 
@@ -224,6 +226,57 @@ fn parse_page(v: &Json, path: &str) -> Result<PageSettings, ParseError> {
     Ok(p)
 }
 
+fn path_json(p: &VectorPath) -> Json {
+    let pt = |k: &str, (x, y): (f64, f64)| [(format!("{k}x"), Json::Num(x)), (format!("{k}y"), Json::Num(y))];
+    let cmds = p
+        .cmds
+        .iter()
+        .map(|c| {
+            let mut m: BTreeMap<String, Json> = BTreeMap::new();
+            let (op, pts): (&str, Vec<[(String, Json); 2]>) = match *c {
+                PathCmd::MoveTo(a) => ("move", vec![pt("", a)]),
+                PathCmd::LineTo(a) => ("line", vec![pt("", a)]),
+                PathCmd::CubicTo(a, b, e) => ("cubic", vec![pt("c1", a), pt("c2", b), pt("", e)]),
+                PathCmd::Close => ("close", vec![]),
+            };
+            m.insert("op".into(), Json::Str(op.into()));
+            for pair in pts {
+                m.extend(pair);
+            }
+            Json::Obj(m)
+        })
+        .collect();
+    obj(vec![("commands", Json::Arr(cmds)), ("height", Json::Num(p.height)), ("width", Json::Num(p.width))])
+}
+
+fn parse_path(v: &Json, path: &str) -> Result<VectorPath, ParseError> {
+    let m = as_obj(v, path)?;
+    only_keys(m, &["commands", "height", "width"], path)?;
+    let cp = field(path, "commands");
+    let mut cmds = Vec::new();
+    for (i, c) in as_arr(req(m, "commands", path)?, &cp)?.iter().enumerate() {
+        let p = format!("{cp}[{i}]");
+        let cm = as_obj(c, &p)?;
+        let num2 = |kx: &str, ky: &str| -> Result<(f64, f64), ParseError> { Ok((req_num(cm, kx, &p)?, req_num(cm, ky, &p)?)) };
+        let op = as_str(req(cm, "op", &p)?, &field(&p, "op"))?;
+        let (allowed, cmd): (&[&str], PathCmd) = match op {
+            "move" => (&["op", "x", "y"], PathCmd::MoveTo(num2("x", "y")?)),
+            "line" => (&["op", "x", "y"], PathCmd::LineTo(num2("x", "y")?)),
+            "cubic" => (
+                &["op", "c1x", "c1y", "c2x", "c2y", "x", "y"],
+                PathCmd::CubicTo(num2("c1x", "c1y")?, num2("c2x", "c2y")?, num2("x", "y")?),
+            ),
+            "close" => (&["op"], PathCmd::Close),
+            other => return Err(ParseError::new(field(&p, "op"), format!("unknown path command \"{other}\""))),
+        };
+        only_keys(cm, allowed, &p)?;
+        cmds.push(cmd);
+    }
+    let vp = VectorPath { cmds, width: req_num(m, "width", path)?, height: req_num(m, "height", path)? };
+    vp.validate().map_err(|e| ParseError::new(path, e))?;
+    Ok(vp)
+}
+
 fn node_json(d: &NodeData, children: &[NodeId]) -> Json {
     let mut m = BTreeMap::new();
     let mut put = |k: &str, v: Json| {
@@ -245,6 +298,9 @@ fn node_json(d: &NodeData, children: &[NodeId]) -> Json {
     put("locked", Json::Bool(d.locked));
     put("name", Json::Str(d.name.clone()));
     put("opacity", Json::Num(d.opacity));
+    if let Some(p) = d.path.as_ref().filter(|_| d.kind == NodeKind::Vector) {
+        put("path", path_json(p));
+    }
     if matches!(d.kind, NodeKind::Polygon | NodeKind::Star) {
         put("pointCount", Json::Num(f64::from(d.point_count)));
     }
@@ -258,9 +314,7 @@ fn node_json(d: &NodeData, children: &[NodeId]) -> Json {
         ),
     );
     if let Some(t) = &d.text {
-        put(
-            "text",
-            obj(vec![
+        let mut fields = vec![
                 ("align", Json::Str(align_str(t.align).into())),
                 ("family", Json::Str(t.family.clone())),
                 ("letterSpacing", Json::Num(t.letter_spacing)),
@@ -268,8 +322,12 @@ fn node_json(d: &NodeData, children: &[NodeId]) -> Json {
                 ("size", Json::Num(t.size)),
                 ("string", Json::Str(t.string.clone())),
                 ("weight", Json::Num(f64::from(t.weight))),
-            ]),
-        );
+        ];
+        // Written only when set, so files without auto-width text are unchanged.
+        if t.auto_width {
+            fields.push(("autoWidth", Json::Bool(true)));
+        }
+        put("text", obj(fields));
     }
     put("visible", Json::Bool(d.visible));
     put("w", Json::Num(d.w));
@@ -676,7 +734,7 @@ fn parse_strokes(v: &Json, path: &str) -> Result<Vec<Stroke>, ParseError> {
 
 fn parse_text(v: &Json, path: &str) -> Result<TextProps, ParseError> {
     let m = as_obj(v, path)?;
-    only_keys(m, &["align", "family", "letterSpacing", "lineHeight", "size", "string", "weight"], path)?;
+    only_keys(m, &["align", "autoWidth", "family", "letterSpacing", "lineHeight", "size", "string", "weight"], path)?;
     let ap = field(path, "align");
     let align = match as_str(req(m, "align", path)?, &ap)? {
         "left" => TextAlign::Left,
@@ -696,6 +754,10 @@ fn parse_text(v: &Json, path: &str) -> Result<TextProps, ParseError> {
         line_height: req_num(m, "lineHeight", path)?,
         letter_spacing: req_num(m, "letterSpacing", path)?,
         align,
+        auto_width: match m.get("autoWidth") {
+            Some(v) => as_bool(v, &field(path, "autoWidth"))?,
+            None => false,
+        },
     })
 }
 
@@ -743,7 +805,7 @@ fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>
         m,
         &[
             "children", "cornerRadius", "fills", "flip", "h", "innerRatio", "kind", "locked", "name", "opacity",
-            "page", "pointCount", "strokes", "text", "visible", "w", "x", "y",
+            "page", "path", "pointCount", "strokes", "text", "visible", "w", "x", "y",
         ],
         path,
     )?;
@@ -757,6 +819,7 @@ fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>
         "arrow" => NodeKind::Arrow,
         "polygon" => NodeKind::Polygon,
         "star" => NodeKind::Star,
+        "vector" => NodeKind::Vector,
         other => return Err(ParseError::new(kp, format!("unknown node kind \"{other}\""))),
     };
     let mut d = NodeData::new(id, kind, 0.0, 0.0, 0.0, 0.0);
@@ -775,6 +838,13 @@ fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>
     parse_shape_fields(m, kind, &mut d, path)?;
     if let Some(p) = m.get("page") {
         d.page = parse_page(p, &field(path, "page"))?;
+    }
+
+    match (kind == NodeKind::Vector, m.get("path")) {
+        (true, Some(p)) => d.path = Some(parse_path(p, &field(path, "path"))?),
+        (true, None) => return Err(ParseError::new(field(path, "path"), "vector nodes require path data")),
+        (false, Some(_)) => return Err(ParseError::new(field(path, "path"), "only vector nodes may have path data")),
+        (false, None) => {}
     }
 
     match (kind == NodeKind::Text, m.get("text")) {
@@ -822,6 +892,7 @@ fn full_patch(d: &NodeData) -> PropPatch {
         text: None,
         point_count: None,
         inner_ratio: None,
+        path: None,
         page: Some(d.page),
     }
 }
@@ -933,6 +1004,7 @@ mod tests {
             line_height: 1.25,
             letter_spacing: 0.0,
             align: TextAlign::Center,
+            auto_width: true,
         });
         g.apply(Op::Create { node: t, parent: NodeId(1), index: 0 }).unwrap();
         let mut r = NodeData::new(NodeId(3), NodeKind::Rectangle, 1e-7, 1e21, 1.0, 1.0);
@@ -987,6 +1059,57 @@ mod tests {
         assert!(from_json(&bad).unwrap_err().path.ends_with(".pointCount"));
         let bad = json.replace("\"innerRatio\": 0.5", "\"innerRatio\": 1.5");
         assert!(from_json(&bad).unwrap_err().path.ends_with(".innerRatio"));
+    }
+
+    fn vector_doc() -> Document {
+        let mut g = SceneGraph::new(NodeId(0));
+        let mut d = NodeData::new(NodeId(1), NodeKind::Vector, 5.0, 6.0, 20.5, 10.25);
+        d.path = Some(VectorPath {
+            cmds: vec![
+                PathCmd::MoveTo((0.5, 0.0)),
+                PathCmd::CubicTo((5.0, 0.25), (10.0, 10.0), (20.5, 10.25)),
+                PathCmd::LineTo((1.0, 2.0)),
+                PathCmd::Close,
+                PathCmd::MoveTo((3.0, 3.0)),
+                PathCmd::LineTo((4.0, 4.5)),
+            ],
+            width: 20.5,
+            height: 10.25,
+        });
+        g.apply(Op::Create { node: d, parent: NodeId(0), index: 0 }).unwrap();
+        Document { graph: g, pages: vec![] }
+    }
+
+    #[test]
+    fn vector_paths_round_trip() {
+        let doc = vector_doc();
+        let json = to_canonical_json(&doc);
+        assert!(json.contains("\"formatVersion\": 1,") && json.contains("\"op\": \"cubic\""));
+        let back = from_json(&json).unwrap();
+        assert_eq!(back, doc);
+        assert_eq!(to_canonical_json(&back), json);
+        // Files without any vector node carry no path field.
+        assert!(!to_canonical_json(&sample()).contains("\"path\""));
+    }
+
+    #[test]
+    fn invalid_vector_paths_are_rejected() {
+        let json = to_canonical_json(&vector_doc());
+        let err = |s: String| from_json(&s).unwrap_err();
+        // First command not a move.
+        let bad = json.replacen("\"op\": \"move\"", "\"op\": \"line\"", 1);
+        assert!(err(bad).path.ends_with(".path"));
+        // Unknown command, missing field, extra field, non-finite/oversized number.
+        assert!(err(json.replacen("\"cubic\"", "\"arc\"", 1)).path.ends_with(".op"));
+        assert!(err(json.replacen("\"c1x\"", "\"c1z\"", 1)).path.contains(".commands["));
+        assert!(err(json.replacen("\"op\": \"close\"", "\"op\": \"close\",\n          \"x\": 1", 1)).path.ends_with(".x"));
+        assert!(err(json.replacen("\"width\": 20.5\n", "\"width\": 1e300\n", 1)).path.ends_with(".path"));
+        // Missing path on a vector, and a path on a rectangle.
+        let start = json.find("\"path\"").unwrap();
+        let end = json[start..].find("\n      },\n").unwrap() + start + "\n      },\n".len();
+        let missing = format!("{}{}", &json[..start], &json[end..]);
+        assert!(err(missing).path.ends_with(".path"));
+        assert!(err(json.replacen("\"kind\": \"vector\"", "\"kind\": \"rectangle\"", 1)).path.ends_with(".path"));
     }
 
     #[test]

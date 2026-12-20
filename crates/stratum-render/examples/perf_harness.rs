@@ -60,6 +60,7 @@ fn snapshot(scene: &PagedScene, vp: &Viewport) -> (RenderSnapshot, usize) {
                 point_count: d.point_count,
                 inner_ratio: d.inner_ratio,
                 flip: d.flip,
+                path: d.path.clone(),
             }),
             None => {
                 missing += 1;
@@ -76,6 +77,7 @@ fn snapshot(scene: &PagedScene, vp: &Viewport) -> (RenderSnapshot, usize) {
                     point_count: 0,
                     inner_ratio: 0.382,
                     flip: false,
+                    path: None,
                 });
             }
         }

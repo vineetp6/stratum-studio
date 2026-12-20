@@ -99,11 +99,37 @@ async createNode(kind: string, x: number, y: number, w: number, h: number, paren
 }
 },
 /**
+ * Creates a vector node from path commands in world coordinates (see
+ * `editing::build_create_vector`) as one undoable edit and selects it. `stroke` and `fill` are
+ * `#rrggbb` or `#rrggbbaa` colours; `stroke_width` defaults to 2. Without `parent` the node goes
+ * into the frame under the path start, else the page root.
+ */
+async createVector(segments: PathSegment[], closed: boolean, stroke: string | null, strokeWidth: number | null, fill: string | null, parent: string | null) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_vector", { segments, closed, stroke, strokeWidth, fill, parent }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Deletes the nodes and their descendants.
  */
 async deleteNodes(ids: string[]) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_nodes", { ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Duplicates the selection (with subtrees) 10 world units down and right as one undo entry,
+ * and selects the copies. Does nothing with an empty selection.
+ */
+async duplicateSelection() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("duplicate_selection") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -283,6 +309,29 @@ async setPageSettings(patch: PageSettingsPatch) : Promise<Result<PageSettingsInf
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Returns what the editor overlay needs for text node `id`, or `None` if it is not a text node.
+ */
+async getTextEditInfo(id: string) : Promise<Result<TextEditInfo | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_text_edit_info", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Marks text node `id` as being edited (or clears the mark with `None`). While marked, the
+ * renderer skips the node and Edit > Undo/Redo are sent to the editor.
+ */
+async setEditingText(id: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_editing_text", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -339,7 +388,13 @@ changed_ids: string[] }
 /**
  * What a gesture does. Move and Resize act on the current selection.
  */
-export type GestureStart = { type: "Move" } | { type: "Resize"; handle: ResizeHandle } | 
+export type GestureStart = 
+/**
+ * Moves the selection. With duplicate (Alt held), the selection is first copied and the
+ * copies are moved; the copy and the move form one history entry. The copies stay even if
+ * the gesture ends without movement, and they are created unlocked.
+ */
+{ type: "Move"; duplicate?: boolean } | { type: "Resize"; handle: ResizeHandle } | 
 /**
  * Marquee selection starting at a world point.
  */
@@ -404,7 +459,11 @@ point_count: number;
 /**
  * Star inner radius divided by outer radius.
  */
-inner_ratio: number; fills: PaintInfo[]; strokes: StrokeInfo[] }
+inner_ratio: number; fills: PaintInfo[]; strokes: StrokeInfo[]; 
+/**
+ * Present for text nodes.
+ */
+text: TextStyleInfo | null }
 /**
  * Page settings as sent to the frontend.
  */
@@ -443,6 +502,14 @@ color: string | null;
  */
 hash: string | null }
 /**
+ * One command of a path on the wire, in world coordinates.
+ */
+export type PathSegment = { type: "MoveTo"; x: number; y: number } | { type: "LineTo"; x: number; y: number } | 
+/**
+ * Cubic Bézier with control points `(x1, y1)` and `(x2, y2)` ending at `(x, y)`.
+ */
+{ type: "CubicTo"; x1: number; y1: number; x2: number; y2: number; x: number; y: number } | { type: "Close" }
+/**
  * A partial property update for a node, as a JSON-encoded object.
  */
 export type PropsPatch = { node_id: string; json: string }
@@ -461,6 +528,30 @@ export type SceneChanged = { changed_ids: string[] }
 export type SelectionChanged = { selected_ids: string[] }
 export type StrokeInfo = { paint: PaintInfo; width: number }
 export type TAURI_RESPONSE = null
+/**
+ * A text node as the editor overlay needs it. Position and size are in world space.
+ */
+export type TextEditInfo = { id: string; x: number; y: number; w: number; h: number; string: string; family: string; size: number; weight: number; 
+/**
+ * Line height as a multiple of the size.
+ */
+line_height: number; letter_spacing: number; 
+/**
+ * `left`, `center` or `right`.
+ */
+align: string; auto_width: boolean; 
+/**
+ * CSS colour of the first solid fill, opacity included.
+ */
+color: string }
+/**
+ * Text style of a text node. `text_align` is `left`, `center` or `right`.
+ */
+export type TextStyleInfo = { font_family: string; font_size: number; font_weight: number; 
+/**
+ * Line height as a multiple of the size.
+ */
+line_height: number; letter_spacing: number; text_align: string }
 /**
  * Camera state sent by the frontend.
  */

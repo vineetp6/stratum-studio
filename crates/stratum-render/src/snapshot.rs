@@ -22,6 +22,8 @@ pub struct RenderNode {
     pub point_count: u32,
     pub inner_ratio: f64,
     pub flip: bool,
+    /// Path of a vector node.
+    pub path: Option<stratum_core::vector::VectorPath>,
 }
 
 /// Visible nodes in draw order, bottom to top.
@@ -107,6 +109,7 @@ impl RenderSnapshot {
                 point_count: data.point_count,
                 inner_ratio: data.inner_ratio,
                 flip: data.flip,
+                path: data.path.clone(),
             });
         }
         RenderSnapshot { nodes, background: Some(page_background(&graph.page_settings())) }

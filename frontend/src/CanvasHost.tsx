@@ -1,10 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { commands, events, type GestureStart, type GestureUpdate, type ResizeHandle } from "./bindings";
 import { isCreationTool, isLineTool, normalizeRect, worldDelta, type CreationTool } from "./geometry";
+import { addPoint, dragHandle, emptyPen, isNearFirst, removeLast, toSegments } from "./pen";
+import { PenOverlay } from "./PenOverlay";
+import { addSample, strokeToSegments } from "./pencil";
+import { PencilOverlay } from "./PencilOverlay";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { ErrorToast } from "./ErrorToast";
 import { FrameCanvas } from "./FrameCanvas";
 import { safe, useErrorStore } from "./safe";
+import { TextEditor } from "./TextEditor";
+import { openTextEditor } from "./textEditing";
 import { Toolbar } from "./Toolbar";
 import { useViewStore, type Tool } from "./viewStore";
 import { screenToWorld, wheelZoomFactor } from "./viewport";
@@ -18,7 +24,22 @@ const TOOL_KEYS: Record<string, Tool> = {
   o: "ellipse",
   t: "text",
   l: "line",
+  p: "pen",
 };
+
+
+/**
+ * Finishes the in-progress Pen path. Fewer than 2 points is cancelled. After creating, the tool
+ * returns to Select, consistent with the other creation tools.
+ */
+async function finishPen(closed: boolean) {
+  const s = useViewStore.getState();
+  const path = s.pen;
+  s.setTool("select");
+  if (!path || path.points.length < 2) return;
+  const { color, width } = s.drawStroke;
+  await safe(commands.createVector(toSegments(path, closed), closed, color, width, null, null));
+}
 
 /** A drag shorter than this (screen px) with a creation tool counts as a click. */
 const CLICK_SLOP = 3;
@@ -36,6 +57,8 @@ interface GestureDrag {
 type Drag =
   | { kind: "pan"; x: number; y: number }
   | { kind: "create"; tool: CreationTool; startX: number; startY: number; wx: number; wy: number }
+  | { kind: "pen"; startX: number; startY: number }
+  | { kind: "pencil" }
   | GestureDrag;
 
 export function CanvasHost() {
@@ -71,6 +94,19 @@ export function CanvasHost() {
       off?.();
     };
   }, [store]);
+
+  const [copyCursor, setCopyCursor] = useState(false);
+  const lastPointer = useRef<{ x: number; y: number } | null>(null);
+  const refreshCopyCursor = async (alt: boolean) => {
+    const p = lastPointer.current;
+    if (!alt || !p || drag.current || store.getState().tool !== "select") {
+      setCopyCursor(false);
+      return;
+    }
+    const w = toWorld(p.x, p.y);
+    const bounds = await commands.selectionBounds();
+    setCopyCursor(bounds.some((b) => w.x >= b.x && w.x <= b.x + b.w && w.y >= b.y && w.y <= b.y + b.h));
+  };
 
   const toWorld = (clientX: number, clientY: number) => {
     const r = ref.current?.getBoundingClientRect();
@@ -128,9 +164,31 @@ export function CanvasHost() {
       } else if (mod && e.key.toLowerCase() === "z") {
         // Ctrl+Z and Ctrl+Shift+Z are Edit menu accelerators; the menu runs them.
         e.preventDefault();
+      } else if (mod && e.key.toLowerCase() === "d") {
+        // Ctrl+D is the Edit > Duplicate accelerator; the menu runs it.
+        e.preventDefault();
       } else if (mod && e.key.toLowerCase() === "y") {
         e.preventDefault();
         void safe(commands.redo());
+      } else if (e.key === "Enter" && s.tool === "pen" && s.pen) {
+        e.preventDefault();
+        void finishPen(false);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && s.tool === "pen" && s.pen && s.pen.points.length > 0) {
+        // A path in progress owns Backspace; never delete the selected nodes.
+        e.preventDefault();
+        if (e.key === "Backspace") s.setPen(removeLast(s.pen), s.penHover);
+      } else if (e.key === "Escape" && drag.current?.kind === "pencil") {
+        // Cancels the stroke in progress and stays in the Pencil tool.
+        drag.current = null;
+        s.setPencil(null);
+      } else if (e.key === "Escape" && s.tool === "pen" && s.pen && s.pen.points.length >= 2) {
+        void finishPen(false);
+      } else if (e.key === "Enter" && !mod && !e.altKey && !(e.target instanceof HTMLButtonElement)) {
+        // Enter on a single selected text node edits it.
+        if (s.selection.length === 1) {
+          e.preventDefault();
+          void openTextEditor(s.selection[0]);
+        }
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (s.selection.length) void safe(commands.deleteNodes(s.selection));
       } else if (e.shiftKey && e.key === "1") {
@@ -142,6 +200,8 @@ export function CanvasHost() {
         }
         s.clearSelection();
         s.setTool("select");
+      } else if (!mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "p") {
+        s.setTool("pencil");
       } else if (!mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "l") {
         s.setTool("arrow");
       } else if (!mod && !e.altKey && TOOL_KEYS[e.key.toLowerCase()]) {
@@ -204,6 +264,20 @@ export function CanvasHost() {
     const panning = e.button === 1 || spaceDown.current || s.tool === "pan";
     if (panning) {
       drag.current = { kind: "pan", x: e.clientX, y: e.clientY };
+    } else if (e.button === 0 && s.tool === "pencil") {
+      const w = toWorld(e.clientX, e.clientY);
+      s.setPencil([{ x: w.x, y: w.y }]);
+      drag.current = { kind: "pencil" };
+    } else if (e.button === 0 && s.tool === "pen") {
+      const w = toWorld(e.clientX, e.clientY);
+      const path = s.pen ?? emptyPen();
+      if (isNearFirst(path, w.x, w.y, s.viewport.zoom)) {
+        drag.current = null;
+        void finishPen(true);
+        return;
+      }
+      s.setPen(addPoint(path, w.x, w.y), null);
+      drag.current = { kind: "pen", startX: e.clientX, startY: e.clientY };
     } else if (e.button === 0 && isCreationTool(s.tool)) {
       const w = toWorld(e.clientX, e.clientY);
       drag.current = { kind: "create", tool: s.tool, startX: e.clientX, startY: e.clientY, wx: w.x, wy: w.y };
@@ -219,16 +293,36 @@ export function CanvasHost() {
         // Rust owns selection and reports it back through selection-changed.
         const sel = await safe(commands.selectAt(w.x, w.y, false));
         if (!sel) return null;
-        return sel.length > 0 ? { type: "Move" } : { type: "Marquee", x: w.x, y: w.y };
+        return sel.length > 0 ? { type: "Move", duplicate: e.altKey } : { type: "Marquee", x: w.x, y: w.y };
       });
     }
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
-    if (!d) return;
     const s = store.getState();
-    if (d.kind === "pan") {
+    if (!d) {
+      lastPointer.current = { x: e.clientX, y: e.clientY };
+      void refreshCopyCursor(e.altKey);
+      // Rubber-band preview of the next Pen segment.
+      if (s.tool === "pen" && s.pen) s.setPen(s.pen, toWorld(e.clientX, e.clientY));
+      return;
+    }
+    if (d.kind === "pencil") {
+      const native = e.nativeEvent;
+      const evs = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
+      let pts = s.pencil ?? [];
+      for (const ev of evs.length ? evs : [native]) {
+        const w = toWorld(ev.clientX, ev.clientY);
+        pts = addSample(pts, w.x, w.y, s.viewport.zoom);
+      }
+      s.setPencil(pts);
+    } else if (d.kind === "pen") {
+      if (s.pen && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) >= CLICK_SLOP) {
+        const w = toWorld(e.clientX, e.clientY);
+        s.setPen(dragHandle(s.pen, w.x, w.y), null);
+      }
+    } else if (d.kind === "pan") {
       s.panBy(e.clientX - d.x, e.clientY - d.y);
       d.x = e.clientX;
       d.y = e.clientY;
@@ -263,7 +357,16 @@ export function CanvasHost() {
     if (ref.current?.hasPointerCapture(e.pointerId)) ref.current.releasePointerCapture(e.pointerId);
     if (!d) return;
     const s = store.getState();
-    if (d.kind === "gesture") {
+    if (d.kind === "pencil") {
+      const pts = s.pencil ?? [];
+      s.setPencil(null);
+      // Stays in the Pencil tool: freehand drawing is normally repeated. A click (one sample) creates nothing.
+      if (e.type !== "pointerup") return;
+      const segs = strokeToSegments(pts, s.viewport.zoom);
+      if (segs.length === 0) return;
+      const { color, width } = s.drawStroke;
+      void safe(commands.createVector(segs, false, color, width, null, null));
+    } else if (d.kind === "gesture") {
       void d.chain.then(async () => {
         await safe(commands.endGesture());
         store.getState().clearOverlay();
@@ -280,10 +383,38 @@ export function CanvasHost() {
       s.clearOverlay();
       if (e.type === "pointerup") {
         s.setTool("select");
-        void safe(commands.createNode(d.tool, r.x, r.y, r.w, r.h, null));
+        const tool = d.tool;
+        void (async () => {
+          const id = await safe(commands.createNode(tool, r.x, r.y, r.w, r.h, null));
+          // A new text node opens its editor straight away.
+          if (id && tool === "text") await openTextEditor(id, true);
+        })();
       }
     }
   };
+
+  // Double-click on a text node edits it.
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (e.button !== 0 || store.getState().tool !== "select") return;
+    const w = toWorld(e.clientX, e.clientY);
+    void (async () => {
+      const sel = await safe(commands.selectAt(w.x, w.y, false));
+      if (sel && sel.length === 1) await openTextEditor(sel[0]);
+    })();
+  };
+
+  // Alt held over a selected node (select tool) shows the copy cursor: dragging duplicates it.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Alt") void refreshCopyCursor(e.type === "keydown");
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("keyup", key);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("keyup", key);
+    };
+  });
 
   const zoom = useViewStore((s) => s.viewport.zoom);
   const tool = useViewStore((s) => s.tool);
@@ -295,16 +426,20 @@ export function CanvasHost() {
       className="relative h-full w-full select-none overflow-hidden"
       style={{
         touchAction: "none",
-        cursor: tool === "pan" ? "grab" : tool === "select" ? "default" : "crosshair",
+        cursor: tool === "pan" ? "grab" : tool === "select" ? (copyCursor ? "copy" : "default") : "crosshair",
       }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onDoubleClick={onDoubleClick}
       onContextMenu={(e) => e.preventDefault()}
     >
       <FrameCanvas host={ref} />
       <SelectionOverlay onHandleDown={onHandleDown} />
+      <PenOverlay />
+      <PencilOverlay />
+      <TextEditor />
       <Toolbar />
       <ErrorToast />
       <div

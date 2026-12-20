@@ -23,6 +23,8 @@ pub enum NodeKind {
     Polygon,
     /// Star with NodeData::point_count points and NodeData::inner_ratio.
     Star,
+    /// Free-form path (pen and pencil tools); see NodeData::path.
+    Vector,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +85,9 @@ pub struct TextProps {
     pub line_height: f64,
     pub letter_spacing: f64,
     pub align: TextAlign,
+    /// Auto-width: the node's size follows the text and nothing wraps. Otherwise the text
+    /// wraps at the node width.
+    pub auto_width: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +114,8 @@ pub struct NodeData {
     /// Line and arrow: run from the bottom-left to the top-right corner instead of
     /// top-left to bottom-right.
     pub flip: bool,
+    /// Path of a vector node (always Some for NodeKind::Vector, None otherwise).
+    pub path: Option<crate::vector::VectorPath>,
     /// Page settings; only the root node's value is used.
     pub page: PageSettings,
 }
@@ -134,6 +141,7 @@ impl NodeData {
             point_count: crate::shape::default_point_count(kind),
             inner_ratio: crate::shape::DEFAULT_INNER_RATIO,
             flip: false,
+            path: None,
             page: PageSettings::default(),
         }
     }
@@ -158,6 +166,8 @@ pub struct PropPatch {
     pub text: Option<Option<TextProps>>,
     pub point_count: Option<u32>,
     pub inner_ratio: Option<f64>,
+    /// Replaces the path of a vector node.
+    pub path: Option<crate::vector::VectorPath>,
     /// Root node only.
     pub page: Option<PageSettings>,
 }
@@ -191,6 +201,22 @@ pub enum OpError {
     WouldCreateCycle,
     /// The root cannot be reparented or reordered.
     CannotMoveRoot,
+}
+
+/// World-space slack around a vector node's curve for picking and for its index bounds: half the
+/// widest stroke, at least LINE_HIT_PAD (the same tolerance lines get).
+fn vector_hit_slack(d: &NodeData) -> f64 {
+    let w = d.strokes.iter().map(|s| s.width).filter(|w| w.is_finite()).fold(0.0, f64::max);
+    (w / 2.0).max(crate::shape::LINE_HIT_PAD)
+}
+
+/// A vector node must carry a valid path and no other kind may carry one.
+fn path_is_valid(kind: NodeKind, path: Option<&crate::vector::VectorPath>) -> bool {
+    match (kind == NodeKind::Vector, path) {
+        (true, Some(p)) => p.validate().is_ok(),
+        (false, None) => true,
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -235,7 +261,11 @@ impl SceneGraph {
             let (x, y) = (px + e.data.x, py + e.data.y);
             if nid != self.root {
                 // Lines and arrows get slack so a zero-width or zero-height one is still pickable.
-                let pad = if matches!(e.data.kind, NodeKind::Line | NodeKind::Arrow) { crate::shape::LINE_HIT_PAD } else { 0.0 };
+                let pad = match e.data.kind {
+                    NodeKind::Line | NodeKind::Arrow => crate::shape::LINE_HIT_PAD,
+                    NodeKind::Vector => vector_hit_slack(&e.data),
+                    _ => 0.0,
+                };
                 updates.push((nid, Rect::new(x - pad, y - pad, e.data.w + 2.0 * pad, e.data.h + 2.0 * pad)));
             }
             for c in &e.children {
@@ -327,6 +357,10 @@ impl SceneGraph {
                 crate::shape::point_in_polygon(pt, &v)
                     || v.iter().zip(v.iter().cycle().skip(1)).any(|(a, b)| crate::shape::distance_to_segment(pt, *a, *b) <= 1e-9)
             }
+            NodeKind::Vector => match &d.path {
+                Some(path) => path.hit(x, y, d.w, d.h, pt, !d.fills.is_empty() && path.has_closed_subpath(), vector_hit_slack(d)),
+                None => true,
+            },
             _ => true,
         }
     }
@@ -484,7 +518,7 @@ impl SceneGraph {
         if index > p.children.len() {
             return Err(OpError::IndexOutOfRange { index, len: p.children.len() });
         }
-        if node.text.is_some() != (node.kind == NodeKind::Text) {
+        if node.text.is_some() != (node.kind == NodeKind::Text) || !path_is_valid(node.kind, node.path.as_ref()) {
             return Err(OpError::InvalidProps(node.id));
         }
         let id = node.id;
@@ -540,6 +574,11 @@ impl SceneGraph {
                 return Err(OpError::InvalidProps(id));
             }
         }
+        if let Some(v) = &p.path {
+            if !path_is_valid(e.data.kind, Some(v)) || e.data.kind != NodeKind::Vector {
+                return Err(OpError::InvalidProps(id));
+            }
+        }
         let d = &mut e.data;
         let mut inv = PropPatch::default();
         if let Some(v) = p.name { inv.name = Some(std::mem::replace(&mut d.name, v)); }
@@ -556,13 +595,76 @@ impl SceneGraph {
         if let Some(v) = p.text { inv.text = Some(std::mem::replace(&mut d.text, v)); }
         if let Some(v) = p.point_count { inv.point_count = Some(std::mem::replace(&mut d.point_count, v)); }
         if let Some(v) = p.inner_ratio { inv.inner_ratio = Some(std::mem::replace(&mut d.inner_ratio, v)); }
+        if let Some(v) = p.path { inv.path = d.path.replace(v); }
         if let Some(v) = p.page { inv.page = Some(std::mem::replace(&mut d.page, v)); }
         // A position change moves all descendants; a size change affects only this node.
-        if inv.x.is_some() || inv.y.is_some() || inv.w.is_some() || inv.h.is_some() {
+        if inv.x.is_some() || inv.y.is_some() || inv.w.is_some() || inv.h.is_some() || (inv.strokes.is_some() && d.kind == NodeKind::Vector) {
             self.reindex_subtree(id);
         }
         Ok(Op::SetProps { id, props: inv })
     }
+}
+
+/// Builds the ops that deep-copy `ids` (with their subtrees) under fresh ids from `new_id`.
+///
+/// The selection is normalised: unknown ids, the root and ids with a selected ancestor are
+/// dropped. Each copy lands directly above its original (sibling index + 1) under the same
+/// parent; siblings keep their relative order. Top-level copies are shifted by `offset`;
+/// descendants keep their parent-relative position. Names, flags and blob references are
+/// copied as they are. Returns the ops (parents before children) and the new top-level ids
+/// in draw order of the originals.
+pub fn duplicate_ops(
+    graph: &SceneGraph,
+    ids: &[NodeId],
+    offset: (f64, f64),
+    mut new_id: impl FnMut() -> NodeId,
+) -> (Vec<Op>, Vec<NodeId>) {
+    let selected: std::collections::HashSet<NodeId> =
+        ids.iter().copied().filter(|i| *i != graph.root() && graph.contains(*i)).collect();
+    let mut tops: Vec<(Vec<usize>, NodeId)> = selected
+        .iter()
+        .copied()
+        .filter(|id| {
+            let mut cur = graph.parent(*id);
+            while let Some(p) = cur {
+                if selected.contains(&p) {
+                    return false;
+                }
+                cur = graph.parent(p);
+            }
+            true
+        })
+        .map(|id| (graph.paint_key(id), id))
+        .collect();
+    tops.sort();
+
+    let mut ops = Vec::new();
+    let mut new_tops = Vec::new();
+    // Copies already inserted under each parent; each shifts later siblings up by one.
+    let mut inserted: HashMap<NodeId, usize> = HashMap::new();
+    for (key, id) in tops {
+        let parent = graph.parent(id).expect("non-root has a parent");
+        let shift = inserted.entry(parent).or_insert(0);
+        let index = key.last().copied().unwrap_or(0) + 1 + *shift;
+        *shift += 1;
+
+        let mut stack = vec![(id, parent, index, true)];
+        while let Some((src, new_parent, idx, top)) = stack.pop() {
+            let mut data = graph.get(src).expect("exists").clone();
+            data.id = new_id();
+            if top {
+                data.x += offset.0;
+                data.y += offset.1;
+                new_tops.push(data.id);
+            }
+            let copy_id = data.id;
+            ops.push(Op::Create { node: data, parent: new_parent, index: idx });
+            for (i, c) in graph.children(src).iter().enumerate().rev() {
+                stack.push((*c, copy_id, i, false));
+            }
+        }
+    }
+    (ops, new_tops)
 }
 
 #[cfg(test)]
@@ -580,6 +682,7 @@ mod tests {
                 line_height: 1.2,
                 letter_spacing: 0.0,
                 align: TextAlign::Left,
+                auto_width: false,
             });
         }
         d
@@ -849,5 +952,71 @@ mod tests {
         assert_eq!(g.hit_test(Point::new(402.0, 5.0)), None, "triangle corner area is empty");
         assert_eq!(g.hit_test(Point::new(650.0, 50.0)), Some(NodeId(4)));
         assert_eq!(g.hit_test(Point::new(603.0, 3.0)), None, "outside the star points");
+    }
+
+    fn vector(id: u128, closed: bool, filled: bool) -> NodeData {
+        use crate::vector::{PathCmd, VectorPath};
+        let mut cmds = vec![PathCmd::MoveTo((0.0, 0.0)), PathCmd::LineTo((100.0, 0.0)), PathCmd::LineTo((100.0, 100.0))];
+        if closed {
+            cmds.push(PathCmd::Close);
+        }
+        let mut d = NodeData::new(NodeId(id), NodeKind::Vector, 0.0, 0.0, 100.0, 100.0);
+        d.path = Some(VectorPath { cmds, width: 100.0, height: 100.0 });
+        d.strokes = vec![Stroke { paint: Paint::Solid(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), width: 2.0 }];
+        if filled {
+            d.fills = vec![Paint::Solid(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })];
+        }
+        d
+    }
+
+    #[test]
+    fn vector_hit_tests_open_and_closed_paths() {
+        let mut g = SceneGraph::new(NodeId(0));
+        // Open path (top edge and right edge): the empty interior is not hit.
+        g.apply(Op::Create { node: vector(1, false, false), parent: NodeId(0), index: 0 }).unwrap();
+        assert_eq!(g.hit_test(Point::new(50.0, 2.0)), Some(NodeId(1)));
+        assert_eq!(g.hit_test(Point::new(98.0, 50.0)), Some(NodeId(1)));
+        assert_eq!(g.hit_test(Point::new(30.0, 60.0)), None, "interior of an open path");
+        // Closed and filled: the triangle interior is hit, the far corner is not.
+        let mut g = SceneGraph::new(NodeId(0));
+        g.apply(Op::Create { node: vector(1, true, true), parent: NodeId(0), index: 0 }).unwrap();
+        assert_eq!(g.hit_test(Point::new(80.0, 40.0)), Some(NodeId(1)));
+        assert_eq!(g.hit_test(Point::new(10.0, 90.0)), None, "outside the triangle");
+        // Closed but unfilled: only the outline is pickable.
+        let mut g = SceneGraph::new(NodeId(0));
+        g.apply(Op::Create { node: vector(1, true, false), parent: NodeId(0), index: 0 }).unwrap();
+        assert_eq!(g.hit_test(Point::new(80.0, 40.0)), None);
+        assert_eq!(g.hit_test(Point::new(50.0, 50.0)), Some(NodeId(1)), "on the closing diagonal");
+    }
+
+    #[test]
+    fn vector_path_scales_with_bounds_and_edits_undo() {
+        let mut g = SceneGraph::new(NodeId(0));
+        g.apply(Op::Create { node: vector(1, false, false), parent: NodeId(0), index: 0 }).unwrap();
+        let before = g.clone();
+        let inv = g
+            .apply(Op::SetProps { id: NodeId(1), props: PropPatch { w: Some(200.0), h: Some(50.0), ..Default::default() } })
+            .unwrap();
+        assert_eq!(g.hit_test(Point::new(150.0, 1.0)), Some(NodeId(1)), "top edge now spans 200");
+        assert_eq!(g.hit_test(Point::new(198.0, 25.0)), Some(NodeId(1)), "right edge is at x = 200, half height");
+        assert_eq!(g.hit_test(Point::new(98.0, 60.0)), None, "old right edge position is empty");
+        g.apply(inv).unwrap();
+        assert_eq!(g, before);
+        // A path edit is undoable, and paths are rejected on other kinds.
+        let mut p = g.get(NodeId(1)).unwrap().path.clone().unwrap();
+        p.cmds.push(crate::vector::PathCmd::LineTo((0.0, 100.0)));
+        let inv = g.apply(Op::SetProps { id: NodeId(1), props: PropPatch { path: Some(p), ..Default::default() } }).unwrap();
+        assert_ne!(g, before);
+        g.apply(inv).unwrap();
+        assert_eq!(g, before);
+        g.apply(Op::Create { node: n(2, NodeKind::Rectangle), parent: NodeId(0), index: 1 }).unwrap();
+        let path = before.get(NodeId(1)).unwrap().path.clone();
+        assert_eq!(
+            g.apply(Op::SetProps { id: NodeId(2), props: PropPatch { path, ..Default::default() } }),
+            Err(OpError::InvalidProps(NodeId(2)))
+        );
+        let mut no_path = vector(3, false, false);
+        no_path.path = None;
+        assert_eq!(g.apply(Op::Create { node: no_path, parent: NodeId(0), index: 2 }), Err(OpError::InvalidProps(NodeId(3))));
     }
 }

@@ -756,6 +756,180 @@
         "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
         "timestamp": 1797710351966
       }
+    ],
+    "21.1 Edit text in place on the canvas": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782243393
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797783102983
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797786708390
+      }
+    ],
+    "21.2 Add text properties to the Inspector": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782244066
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797786723106
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797790481814
+      }
+    ],
+    "22.1 Add a vector path node kind": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782244228
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797790498719
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797794519423
+      }
+    ],
+    "22.3 Implement the Pen tool": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782244378
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797794535494
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795059608
+      }
+    ],
+    "22.4 Implement the Pencil tool": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782244589
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795075455
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795306896
+      }
+    ],
+    "22.5 Add the tools to the toolbar": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782244740
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795323313
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795575329
+      }
+    ],
+    "23.1 Implement duplication in `stratum-core`": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782244874
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795591839
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795747454
+      }
+    ],
+    "23.3 Duplicate on Alt-drag and add Duplicate commands": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782245039
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795764144
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797796117833
+      }
+    ],
+    "24. Checkpoint: text, pen, pencil and duplicate": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797782245240
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797796130502
+      },
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797797068603
+      }
+    ],
+    "21. Fix the text tool": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797790482117
+      }
+    ],
+    "22. Pen and pencil tools": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797795575440
+      }
+    ],
+    "23. Duplicate with Alt-drag": [
+      {
+        "executionId": "dd831e98-b532-47ac-ba25-42b5a6342b64",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797796117987
+      }
     ]
   }
 }

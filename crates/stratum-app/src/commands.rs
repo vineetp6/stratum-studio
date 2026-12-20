@@ -70,6 +70,9 @@ pub struct AppState {
     pub selection: Mutex<Vec<NodeIdString>>,
     /// The gesture in progress, if any. Lock order: `session`, then `gesture`, then `selection`.
     pub gesture: Mutex<Option<ActiveGesture>>,
+    /// Text node being edited in the overlay editor. The renderer skips it so the text is
+    /// not drawn twice, and Edit > Undo/Redo go to the editor instead of the document.
+    pub editing_text: Mutex<Option<NodeId>>,
 }
 
 pub(crate) fn failed(e: impl std::fmt::Display) -> CommandError {
@@ -225,7 +228,7 @@ pub fn import_stratum(app: AppHandle, state: State<'_, AppState>, path: String) 
 /// fail (changing nothing) if a selected node is locked. A gesture left open is finished first.
 #[tauri::command]
 #[specta::specta]
-pub fn begin_gesture(state: State<'_, AppState>, start: GestureStart) -> CommandResult<()> {
+pub fn begin_gesture(app: AppHandle, state: State<'_, AppState>, start: GestureStart) -> CommandResult<()> {
     let mut guard = lock_session(&state);
     let session = guard.as_mut().ok_or_else(|| failed("no document is open"))?;
     let mut gesture = state.gesture.lock().unwrap_or_else(|p| p.into_inner());
@@ -233,7 +236,50 @@ pub fn begin_gesture(state: State<'_, AppState>, start: GestureStart) -> Command
         editing::end_gesture(session);
     }
     let selection = lock_selection(&state).clone();
-    *gesture = Some(editing::begin_gesture(session, &selection, start)?);
+    let active = editing::begin_gesture(session, &selection, start)?;
+    // An Alt-drag move works on the copies: they become the selection.
+    let copies = match (&active, start) {
+        (editing::ActiveGesture::Move(_, ids), GestureStart::Move { duplicate: true }) => Some(ids.clone()),
+        _ => None,
+    };
+    *gesture = Some(active);
+    drop(gesture);
+    if let Some(selected_ids) = copies {
+        let mut changed_ids = selected_ids.clone();
+        changed_ids.push(format!("{:032x}", session.graph.root().0));
+        *lock_selection(&state) = selected_ids.clone();
+        drop(guard);
+        let _ = SceneChanged { changed_ids }.emit(&app);
+        let _ = SelectionChanged { selected_ids }.emit(&app);
+        crate::render::redraw(&app);
+    }
+    Ok(())
+}
+
+/// Offset of the copies made by [duplicate_selection], in world units.
+const DUPLICATE_OFFSET: (f64, f64) = (10.0, 10.0);
+
+/// Duplicates the selection (with subtrees) 10 world units down and right as one undo entry,
+/// and selects the copies. Does nothing with an empty selection.
+#[tauri::command]
+#[specta::specta]
+pub fn duplicate_selection(app: AppHandle, state: State<'_, AppState>) -> CommandResult<()> {
+    let selected_ids: Vec<NodeIdString> = {
+        let mut guard = lock_session(&state);
+        let session = guard.as_mut().ok_or_else(|| failed("no document is open"))?;
+        let ids = lock_selection(&state).iter().map(|s| parse_id(s)).collect::<CommandResult<Vec<_>>>()?;
+        let copies = session.duplicate(&ids, DUPLICATE_OFFSET).map_err(failed)?;
+        if copies.is_empty() {
+            return Ok(());
+        }
+        copies.into_iter().map(format_id).collect()
+    };
+    *lock_selection(&state) = selected_ids.clone();
+    let mut changed_ids = selected_ids.clone();
+    changed_ids.push(format!("{:032x}", lock_session(&state).as_ref().map_or(0, |s| s.graph.root().0)));
+    let _ = SceneChanged { changed_ids }.emit(&app);
+    let _ = SelectionChanged { selected_ids }.emit(&app);
+    crate::render::redraw(&app);
     Ok(())
 }
 
@@ -316,6 +362,44 @@ pub fn create_node(
     Ok(id)
 }
 
+/// Creates a vector node from path commands in world coordinates (see
+/// `editing::build_create_vector`) as one undoable edit and selects it. `stroke` and `fill` are
+/// `#rrggbb` or `#rrggbbaa` colours; `stroke_width` defaults to 2. Without `parent` the node goes
+/// into the frame under the path start, else the page root.
+#[tauri::command]
+#[specta::specta]
+pub fn create_vector(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    segments: Vec<editing::PathSegment>,
+    closed: bool,
+    stroke: Option<String>,
+    stroke_width: Option<f64>,
+    fill: Option<String>,
+    parent: Option<NodeIdString>,
+) -> CommandResult<NodeIdString> {
+    let parent = parent.as_deref().map(parse_id).transpose()?;
+    let width = stroke_width.unwrap_or(stratum_core::shape::DEFAULT_LINE_WIDTH);
+    if !width.is_finite() || width < 0.0 {
+        return Err(failed("`stroke_width` must be non-negative"));
+    }
+    let stroke = stroke
+        .as_deref()
+        .map(|c| crate::inspector::parse_hex(c).map(|c| stratum_core::scene::Stroke { paint: stratum_core::scene::Paint::Solid(c), width }))
+        .transpose()?;
+    let fill = fill.as_deref().map(|c| crate::inspector::parse_hex(c).map(stratum_core::scene::Paint::Solid)).transpose()?;
+    let (op, id) = {
+        let guard = lock_session(&state);
+        let session = guard.as_ref().ok_or_else(|| failed("no document is open"))?;
+        editing::build_create_vector(&session.graph, &segments, closed, stroke, fill, parent)?
+    };
+    let id = format_id(id);
+    apply_edit(&app, &state, op, vec![id.clone()])?;
+    *lock_selection(&state) = vec![id.clone()];
+    let _ = SelectionChanged { selected_ids: vec![id.clone()] }.emit(&app);
+    Ok(id)
+}
+
 /// Deletes the nodes and their descendants.
 #[tauri::command]
 #[specta::specta]
@@ -343,7 +427,7 @@ pub fn selection_bounds(state: State<'_, AppState>) -> Vec<NodeBounds> {
 }
 
 /// Builds the op for a set of property patches. Supported keys: `name`, `x`, `y`, `w`, `h`,
-/// `opacity`, `corner_radius`, `point_count`, `inner_ratio`, `visible`, `locked`, `fills`, `strokes` (wire format in
+/// `opacity`, `corner_radius`, `text` (string, text nodes), `point_count`, `inner_ratio`, `visible`, `locked`, `fills`, `strokes` (wire format in
 /// `inspector.rs`). Anything else is rejected.
 pub(crate) fn props_op(patches: &[PropsPatch]) -> CommandResult<Op> {
     let mut ops = Vec::with_capacity(patches.len());
@@ -390,13 +474,60 @@ pub(crate) fn props_op(patches: &[PropsPatch]) -> CommandResult<Op> {
     Ok(Op::Batch(ops))
 }
 
+/// Like `props_op`, and also accepts `text` (a string) for text nodes. The node is fitted to the
+/// new content (see `editing::apply_text_string`), and an empty string deletes the node.
+pub(crate) fn props_op_in(graph: &stratum_core::scene::SceneGraph, patches: &[PropsPatch]) -> CommandResult<Op> {
+    let mut ops = Vec::with_capacity(patches.len());
+    for p in patches {
+        let mut v: serde_json::Value = serde_json::from_str(&p.json).map_err(failed)?;
+        let text = v.as_object_mut().and_then(|o| o.remove("text"));
+        let mut style = serde_json::Map::new();
+        if let Some(o) = v.as_object_mut() {
+            for k in editing::TEXT_STYLE_KEYS {
+                if let Some(val) = o.remove(*k) {
+                    style.insert((*k).to_string(), val);
+                }
+            }
+        }
+        if text.is_none() && style.is_empty() {
+            ops.push(props_op(std::slice::from_ref(p))?);
+            continue;
+        }
+        let string = match &text {
+            Some(t) => Some(t.as_str().ok_or_else(|| failed("`text` must be a string"))?),
+            None => None,
+        };
+        let id = parse_id(&p.node_id)?;
+        if string == Some("") {
+            if graph.get(id).map(|n| n.kind) != Some(stratum_core::scene::NodeKind::Text) {
+                return Err(failed("`text` is only valid for text nodes"));
+            }
+            ops.push(Op::Delete { id });
+            continue;
+        }
+        let rest = PropsPatch { node_id: p.node_id.clone(), json: v.to_string() };
+        let Some(Op::SetProps { mut props, .. }) = (match props_op(&[rest])? {
+            Op::Batch(mut b) => b.pop(),
+            other => Some(other),
+        }) else {
+            return Err(failed("invalid props patch"));
+        };
+        editing::apply_text_edit(graph, id, string, &style, &mut props)?;
+        ops.push(Op::SetProps { id, props });
+    }
+    Ok(Op::Batch(ops))
+}
 #[tauri::command]
 #[specta::specta]
 pub fn set_props(app: AppHandle, state: State<'_, AppState>, patches: Vec<PropsPatch>) -> CommandResult<()> {
     if patches.is_empty() {
         return Ok(());
     }
-    let op = props_op(&patches)?;
+    let op = {
+        let guard = lock_session(&state);
+        let session = guard.as_ref().ok_or_else(|| failed("no document is open"))?;
+        props_op_in(&session.graph, &patches)?
+    };
     let changed = patches.iter().map(|p| p.node_id.clone()).collect();
     apply_edit(&app, &state, op, changed)
 }

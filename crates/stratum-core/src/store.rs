@@ -22,6 +22,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use crate::history::{History, HistoryEntry};
+use crate::vector::{PathCmd, VectorPath};
 use crate::scene::{
     NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
 };
@@ -194,6 +195,7 @@ fn kind_name(k: NodeKind) -> &'static str {
         NodeKind::Arrow => "arrow",
         NodeKind::Polygon => "polygon",
         NodeKind::Star => "star",
+        NodeKind::Vector => "vector",
     }
 }
 
@@ -207,6 +209,7 @@ pub(crate) fn kind_from_name(s: &str) -> Result<NodeKind, StoreError> {
         "arrow" => NodeKind::Arrow,
         "polygon" => NodeKind::Polygon,
         "star" => NodeKind::Star,
+        "vector" => NodeKind::Vector,
         other => return corrupt(format!("unknown node kind {other:?}")),
     })
 }
@@ -261,6 +264,7 @@ fn text_to_json(t: &TextProps) -> Value {
     json!({
         "string": t.string, "family": t.family, "size": t.size, "weight": t.weight,
         "line_height": t.line_height, "letter_spacing": t.letter_spacing, "align": align,
+        "auto_width": t.auto_width,
     })
 }
 
@@ -280,6 +284,8 @@ fn text_from_json(v: &Value) -> Result<TextProps, StoreError> {
         line_height: f64_of(v, "line_height")?,
         letter_spacing: f64_of(v, "letter_spacing")?,
         align,
+        // Absent in files written before auto-width existed.
+        auto_width: v.get("auto_width").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -311,6 +317,58 @@ fn page_from_json(v: &Value) -> PageSettings {
     }
 }
 
+fn pt_json(p: (f64, f64)) -> Value {
+    json!([p.0, p.1])
+}
+
+fn pt_from_json(v: &Value) -> Result<(f64, f64), StoreError> {
+    match v.as_array().map(Vec::as_slice) {
+        Some([x, y]) => match (x.as_f64(), y.as_f64()) {
+            (Some(x), Some(y)) => Ok((x, y)),
+            _ => corrupt("path point is not a pair of numbers"),
+        },
+        _ => corrupt("path point is not a pair"),
+    }
+}
+
+fn path_to_json(p: &VectorPath) -> Value {
+    let cmds: Vec<Value> = p
+        .cmds
+        .iter()
+        .map(|c| match *c {
+            PathCmd::MoveTo(a) => json!({"c": "M", "p": [pt_json(a)]}),
+            PathCmd::LineTo(a) => json!({"c": "L", "p": [pt_json(a)]}),
+            PathCmd::CubicTo(a, b, e) => json!({"c": "C", "p": [pt_json(a), pt_json(b), pt_json(e)]}),
+            PathCmd::Close => json!({"c": "Z", "p": []}),
+        })
+        .collect();
+    json!({"cmds": cmds, "w": p.width, "h": p.height})
+}
+
+/// Decodes and validates a path, so a damaged store cannot put an invalid path in the graph.
+fn path_from_json(v: &Value) -> Result<VectorPath, StoreError> {
+    let cmds = v
+        .get("cmds")
+        .and_then(Value::as_array)
+        .ok_or_else(|| StoreError::Corrupt("path without cmds".into()))?
+        .iter()
+        .map(|c| {
+            let pts = c.get("p").and_then(Value::as_array).ok_or_else(|| StoreError::Corrupt("path command without points".into()))?;
+            let pts = pts.iter().map(pt_from_json).collect::<Result<Vec<_>, _>>()?;
+            match (str_of(c, "c")?, pts.as_slice()) {
+                ("M", [a]) => Ok(PathCmd::MoveTo(*a)),
+                ("L", [a]) => Ok(PathCmd::LineTo(*a)),
+                ("C", [a, b, e]) => Ok(PathCmd::CubicTo(*a, *b, *e)),
+                ("Z", []) => Ok(PathCmd::Close),
+                (other, _) => corrupt(format!("bad path command {other:?}")),
+            }
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let path = VectorPath { cmds, width: f64_of(v, "w")?, height: f64_of(v, "h")? };
+    path.validate().map_err(StoreError::Corrupt)?;
+    Ok(path)
+}
+
 /// JSON of the properties that have no dedicated column.
 fn props_to_json(d: &NodeData) -> Value {
     let mut v = json!({
@@ -326,6 +384,9 @@ fn props_to_json(d: &NodeData) -> Value {
         "inner_ratio": d.inner_ratio,
         "flip": d.flip,
     });
+    if let Some(p) = &d.path {
+        v["path"] = path_to_json(p);
+    }
     // Only written when non-default, so older stores and ordinary nodes carry no page data.
     if d.page != PageSettings::default() {
         v["page"] = page_to_json(&d.page);
@@ -365,6 +426,11 @@ fn node_from_parts(
             .map_or_else(|| crate::shape::default_point_count(kind), |n| n as u32),
         inner_ratio: props.get("inner_ratio").and_then(Value::as_f64).unwrap_or(crate::shape::DEFAULT_INNER_RATIO),
         flip: props.get("flip").and_then(Value::as_bool).unwrap_or(false),
+        // Absent for every kind but vectors (and in stores written before vectors existed).
+        path: match props.get("path") {
+            Some(Value::Null) | None => None,
+            Some(p) => Some(path_from_json(p)?),
+        },
         page: props.get("page").map(page_from_json).unwrap_or_default(),
     })
 }
@@ -406,6 +472,7 @@ fn patch_to_json(p: &PropPatch) -> Value {
     if let Some(v) = p.corner_radius { m.insert("corner_radius".into(), json!(v)); }
     if let Some(v) = p.point_count { m.insert("point_count".into(), json!(v)); }
     if let Some(v) = p.inner_ratio { m.insert("inner_ratio".into(), json!(v)); }
+    if let Some(v) = &p.path { m.insert("path".into(), path_to_json(v)); }
     if let Some(v) = &p.page { m.insert("page".into(), page_to_json(v)); }
     if let Some(v) = &p.text {
         m.insert("text".into(), v.as_ref().map_or(Value::Null, text_to_json));
@@ -430,6 +497,7 @@ fn patch_from_json(v: &Value) -> Result<PropPatch, StoreError> {
         corner_radius: opt_f64("corner_radius")?,
         point_count: v.get("point_count").and_then(Value::as_u64).map(|n| n as u32),
         inner_ratio: opt_f64("inner_ratio")?,
+        path: v.get("path").map(path_from_json).transpose()?,
         page: v.get("page").map(page_from_json),
         text: match v.get("text") {
             None => None,
@@ -1049,6 +1117,7 @@ mod tests {
             line_height: 1.2,
             letter_spacing: 0.0,
             align: TextAlign::Center,
+            auto_width: true,
         });
         d
     }
@@ -1135,6 +1204,46 @@ mod tests {
         }
         let s = Store::open(&db.0).unwrap();
         assert_eq!(s.load_graph().unwrap().unwrap(), g);
+    }
+
+    fn vector_node(id: u128) -> NodeData {
+        let mut d = NodeData::new(NodeId(id), NodeKind::Vector, 3.5, 4.5, 20.0, 10.0);
+        d.path = Some(VectorPath {
+            cmds: vec![
+                PathCmd::MoveTo((0.25, 0.0)),
+                PathCmd::CubicTo((5.0, 0.1), (10.0, 9.9), (20.0, 10.0)),
+                PathCmd::Close,
+            ],
+            width: 20.0,
+            height: 10.0,
+        });
+        d
+    }
+
+    #[test]
+    fn vector_paths_persist_and_round_trip_through_ops() {
+        let db = TempDb::new();
+        let mut g = SceneGraph::new(NodeId(0));
+        {
+            let s = Store::open(&db.0).unwrap();
+            s.init_document(&g).unwrap();
+            commit(&s, &mut g, Op::Create { node: vector_node(1), parent: NodeId(0), index: 0 });
+            let mut p = g.get(NodeId(1)).unwrap().path.clone().unwrap();
+            p.cmds.push(PathCmd::MoveTo((1.0, 1.0)));
+            commit(&s, &mut g, Op::SetProps { id: NodeId(1), props: PropPatch { path: Some(p), ..Default::default() } });
+            wait_pending_zero(&s, Duration::from_millis(500));
+        }
+        let s = Store::open(&db.0).unwrap();
+        assert_eq!(s.load_graph().unwrap().unwrap(), g);
+        let op = Op::Batch(vec![
+            Op::Create { node: vector_node(2), parent: NodeId(0), index: 0 },
+            Op::SetProps { id: NodeId(2), props: PropPatch { path: vector_node(3).path, ..Default::default() } },
+        ]);
+        assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
+        // A stored path that violates the invariants is reported as corruption, not loaded.
+        let mut bad = op_to_json(&Op::Create { node: vector_node(4), parent: NodeId(0), index: 0 });
+        bad["node"]["props"]["path"]["cmds"][0]["c"] = json!("L");
+        assert!(op_from_json(&bad).is_err());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use stratum_core::scene::{NodeKind, Paint, Rgba};
 use stratum_core::viewport::Viewport;
 use stratum_core::shape::{line_endpoints, polygon_vertices};
-use vello::kurbo::{Affine, BezPath, Cap, Ellipse, Line, Point, Rect, RoundedRect, Shape, Stroke};
+use vello::kurbo::{Affine, BezPath, Cap, Ellipse, Join, Line, Point, Rect, RoundedRect, Shape, Stroke};
 use vello::peniko::{Brush, Color, Fill, ImageBrush, ImageQuality, ImageSampler};
 use vello::Scene;
 
@@ -143,6 +143,27 @@ fn draw_line(scene: &mut Scene, t: Affine, n: &RenderNode, zoom: f64, images: &I
     }
 }
 
+/// Draws a vector path scaled to the node bounds: fills (closed subpaths only, non-zero rule),
+/// then strokes with round joins and caps.
+fn draw_vector(scene: &mut Scene, t: Affine, n: &RenderNode, zoom: f64, images: &ImageLoader) {
+    let Some(p) = &n.path else { return };
+    let b = n.bounds;
+    let path = p.to_bez_path(b.x, b.y, b.w, b.h);
+    if p.has_closed_subpath() {
+        for f in &n.fills {
+            let r = resolve(f, n, zoom, images);
+            scene.fill(Fill::NonZero, t, &r.brush, r.transform, &path);
+        }
+    }
+    for s in &n.strokes {
+        if s.width.is_finite() && s.width > 0.0 {
+            let r = resolve(&s.paint, n, zoom, images);
+            let style = Stroke::new(s.width).with_caps(Cap::Round).with_join(Join::Round);
+            scene.stroke(&style, t, &r.brush, r.transform, &path);
+        }
+    }
+}
+
 /// Appends every node of `snapshot` to `scene` (which should be empty).
 pub fn encode(
     scene: &mut Scene,
@@ -164,6 +185,10 @@ pub fn encode(
         }
         if matches!(n.kind, NodeKind::Line | NodeKind::Arrow) {
             draw_line(scene, t, n, viewport.zoom, images);
+            continue;
+        }
+        if n.kind == NodeKind::Vector {
+            draw_vector(scene, t, n, viewport.zoom, images);
             continue;
         }
         if b.w == 0.0 || b.h == 0.0 {

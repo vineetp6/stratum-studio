@@ -22,6 +22,7 @@ pub enum Action {
     Undo,
     Redo,
     Delete,
+    Duplicate,
     ZoomIn,
     ZoomOut,
     ZoomToFit,
@@ -36,6 +37,7 @@ const ITEMS: &[(&str, Action)] = &[
     ("edit-undo", Action::Undo),
     ("edit-redo", Action::Redo),
     ("edit-delete", Action::Delete),
+    ("edit-duplicate", Action::Duplicate),
     ("view-zoom-in", Action::ZoomIn),
     ("view-zoom-out", Action::ZoomOut),
     ("view-zoom-to-fit", Action::ZoomToFit),
@@ -82,6 +84,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&item("edit-undo", "Undo", Some("CmdOrCtrl+Z"))?)
         .item(&item("edit-redo", "Redo", Some("CmdOrCtrl+Shift+Z"))?)
         .separator()
+        .item(&item("edit-duplicate", "Duplicate", Some("CmdOrCtrl+D"))?)
         .item(&item("edit-delete", "Delete", None)?)
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
@@ -105,12 +108,22 @@ fn run(app: &AppHandle, action: Action) {
         let _ = MenuAction { action: name.to_string() }.emit(app);
         return;
     }
+    // While the text editor is open, Undo and Redo belong to its text, not the document.
+    if matches!(action, Action::Undo | Action::Redo) && editing_text(app) {
+        let name = if action == Action::Undo { "text-undo" } else { "text-redo" };
+        let _ = MenuAction { action: name.to_string() }.emit(app);
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = perform(&app, action) {
             let _ = CommandFailed { message: e.to_string() }.emit(&app);
         }
     });
+}
+
+fn editing_text(app: &AppHandle) -> bool {
+    app.try_state::<AppState>().is_some_and(|s| s.editing_text.lock().unwrap_or_else(|p| p.into_inner()).is_some())
 }
 
 fn path_of(p: Option<FilePath>) -> CommandResult<Option<String>> {
@@ -166,6 +179,7 @@ fn perform(app: &AppHandle, action: Action) -> CommandResult<()> {
             }
             commands::delete_nodes(app.clone(), state, ids)
         }
+        Action::Duplicate => commands::duplicate_selection(app.clone(), state),
         Action::ZoomIn | Action::ZoomOut | Action::ZoomToFit => Ok(()),
     }
 }
@@ -178,6 +192,7 @@ mod tests {
     fn every_item_id_maps_to_its_action() {
         assert_eq!(action_for("file-new"), Some(Action::New));
         assert_eq!(action_for("edit-redo"), Some(Action::Redo));
+        assert_eq!(action_for("edit-duplicate"), Some(Action::Duplicate));
         assert_eq!(action_for("view-zoom-to-fit"), Some(Action::ZoomToFit));
         assert_eq!(action_for("nope"), None);
         let mut ids: Vec<_> = ITEMS.iter().map(|(i, _)| *i).collect();

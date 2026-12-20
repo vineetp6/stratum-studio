@@ -8,6 +8,7 @@ pub mod layers;
 pub mod menu;
 pub mod page;
 pub mod render;
+pub mod text;
 
 use specta_typescript::Typescript;
 use tauri_specta::{collect_commands, collect_events, Builder};
@@ -26,7 +27,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::update_gesture,
             commands::end_gesture,
             commands::create_node,
+            commands::create_vector,
             commands::delete_nodes,
+        commands::duplicate_selection,
             commands::selection_bounds,
             commands::set_props,
             commands::reparent,
@@ -46,6 +49,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             inspector::selected_props,
             page::get_page_settings,
             page::set_page_settings,
+            text::get_text_edit_info,
+            text::set_editing_text,
         ])
         .events(collect_events![
             events::SceneChanged,

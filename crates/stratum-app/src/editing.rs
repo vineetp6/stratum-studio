@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use stratum_core::document::{new_node_id, Session};
 use stratum_core::gesture::{is_locked, marquee_select, GestureError, Handle, MoveGesture, ResizeGesture};
-use stratum_core::scene::{NodeData, NodeId, NodeKind, Op, Paint, Rgba, SceneGraph, Stroke, TextAlign, TextProps};
+use stratum_core::scene::{NodeData, NodeId, NodeKind, Op, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps};
+use stratum_render::text::FontLibrary;
 use stratum_core::snap::GuideAxis;
+use stratum_core::vector::{PathCmd, VectorPath};
 use stratum_core::viewport::{Point, Rect, Size, Viewport};
 
 use crate::commands::{failed, format_id, parse_id, CommandResult, NodeIdString, ViewportState};
@@ -85,7 +87,9 @@ pub fn build_create(
         NodeKind::Line | NodeKind::Arrow => DEFAULT_LINE_SIZE,
         _ => DEFAULT_SIZE,
     };
-    if w < 1.0 && h < 1.0 {
+    // A plain click makes auto-width text; a drag makes a fixed-width box.
+    let clicked = w < 1.0 && h < 1.0;
+    if clicked {
         w = dw;
         h = dh;
     } else if is_line {
@@ -122,17 +126,20 @@ pub fn build_create(
             node.name = "Ellipse".into();
             node.fills = vec![solid(0.85, 0.85, 0.85)];
         }
+        // Vector nodes are built by `build_create_vector`, which supplies the path.
+        NodeKind::Vector => node.name = "Vector".into(),
         NodeKind::Text => {
             node.name = "Text".into();
             node.fills = vec![solid(0.0, 0.0, 0.0)];
             node.text = Some(TextProps {
-                string: "Text".into(),
+                string: String::new(),
                 family: "Noto Sans".into(),
                 size: 16.0,
                 weight: 400,
                 line_height: 1.2,
                 letter_spacing: 0.0,
                 align: TextAlign::Left,
+                auto_width: clicked,
             });
         }
     }
@@ -140,6 +147,159 @@ pub fn build_create(
     (Op::Create { node, parent, index }, id)
 }
 
+/// One command of a path on the wire, in world coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "type")]
+pub enum PathSegment {
+    MoveTo { x: f64, y: f64 },
+    LineTo { x: f64, y: f64 },
+    /// Cubic Bézier with control points `(x1, y1)` and `(x2, y2)` ending at `(x, y)`.
+    CubicTo { x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64 },
+    Close,
+}
+
+impl From<PathSegment> for PathCmd {
+    fn from(s: PathSegment) -> Self {
+        match s {
+            PathSegment::MoveTo { x, y } => PathCmd::MoveTo((x, y)),
+            PathSegment::LineTo { x, y } => PathCmd::LineTo((x, y)),
+            PathSegment::CubicTo { x1, y1, x2, y2, x, y } => PathCmd::CubicTo((x1, y1), (x2, y2), (x, y)),
+            PathSegment::Close => PathCmd::Close,
+        }
+    }
+}
+
+/// Builds the `Create` op for a vector node from path commands in world coordinates. The node
+/// bounds are the tight bounding box of the curve and the path is stored relative to it. With
+/// `closed`, a `Close` is appended unless the path already ends with one. The node goes into
+/// `parent`, else the frame under the path start, else the page root. `stroke` defaults to
+/// black 2px and `fill` to light grey for closed paths and none for open ones.
+pub fn build_create_vector(
+    graph: &SceneGraph,
+    segments: &[PathSegment],
+    closed: bool,
+    stroke: Option<Stroke>,
+    fill: Option<Paint>,
+    parent: Option<NodeId>,
+) -> CommandResult<(Op, NodeId)> {
+    let mut cmds: Vec<PathCmd> = segments.iter().copied().map(PathCmd::from).collect();
+    if closed && cmds.last() != Some(&PathCmd::Close) {
+        cmds.push(PathCmd::Close);
+    }
+    if cmds.len() < 2 {
+        return Err(failed("a path needs at least two commands"));
+    }
+    let (path, (bx, by, bw, bh)) = VectorPath::from_world(&cmds).map_err(failed)?;
+    let start = match cmds[0] {
+        PathCmd::MoveTo(p) => p,
+        _ => (bx, by),
+    };
+    let has_area = path.has_closed_subpath();
+    let parent = parent.filter(|p| graph.contains(*p)).or_else(|| frame_at(graph, start.0, start.1)).unwrap_or(graph.root());
+    let (ox, oy) = graph.world_origin(parent).unwrap_or((0.0, 0.0));
+    let id = new_node_id();
+    let mut node = NodeData::new(id, NodeKind::Vector, bx - ox, by - oy, bw, bh);
+    node.name = "Vector".into();
+    node.path = Some(path);
+    node.strokes = vec![stroke.unwrap_or(Stroke { paint: solid(0.0, 0.0, 0.0), width: stratum_core::shape::DEFAULT_LINE_WIDTH })];
+    node.fills = match fill {
+        Some(f) => vec![f],
+        None if has_area => vec![solid(0.85, 0.85, 0.85)],
+        None => Vec::new(),
+    };
+    let index = graph.children(parent).len();
+    Ok((Op::Create { node, parent, index }, id))
+}
+
+/// Fonts used to measure text. Built once; the renderer has its own copy.
+pub fn fonts() -> &'static FontLibrary {
+    static FONTS: std::sync::OnceLock<FontLibrary> = std::sync::OnceLock::new();
+    FONTS.get_or_init(FontLibrary::default)
+}
+
+/// Font families the renderer can draw. Noto Sans is bundled as a variable font with a `wght`
+/// axis (100 to 900), so every weight is a real face and none is synthesised. Other family
+/// names fall back to it, so `set_props` rejects them instead of pretending to apply them.
+pub const BUNDLED_FAMILIES: &[&str] = &["Noto Sans"];
+
+/// Keys of a props patch that change how text looks or lays out.
+pub const TEXT_STYLE_KEYS: &[&str] = &["font_family", "font_size", "font_weight", "line_height", "letter_spacing", "text_align"];
+
+/// Applies the text-style keys in `style` (see `TEXT_STYLE_KEYS`) and an optional new string to
+/// text node `id`, validating each value, and fits the node to the result: auto-width text takes
+/// the measured width and height, fixed-width text keeps its width, wraps at it and takes the
+/// measured height. Everything lands in `patch`, so it is one undo step.
+pub fn apply_text_edit(
+    graph: &SceneGraph,
+    id: NodeId,
+    string: Option<&str>,
+    style: &serde_json::Map<String, serde_json::Value>,
+    patch: &mut PropPatch,
+) -> CommandResult<()> {
+    let node = graph.get(id).ok_or_else(|| failed(format!("no node {}", format_id(id))))?;
+    let mut props = node.text.clone().filter(|_| node.kind == NodeKind::Text).ok_or_else(|| failed("text properties are only valid for text nodes"))?;
+    if let Some(s) = string {
+        props.string = s.to_string();
+    }
+    for (k, v) in style {
+        let num = || v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| failed(format!("`{k}` must be a finite number")));
+        match k.as_str() {
+            "font_family" => {
+                let f = v.as_str().ok_or_else(|| failed("`font_family` must be a string"))?;
+                if !BUNDLED_FAMILIES.contains(&f) {
+                    return Err(failed(format!("font family `{f}` is not available; available: {}", BUNDLED_FAMILIES.join(", "))));
+                }
+                props.family = f.to_string();
+            }
+            "font_size" => {
+                let n = num()?;
+                if !(n > 0.0 && n <= 1000.0) {
+                    return Err(failed("`font_size` must be greater than 0 and at most 1000"));
+                }
+                props.size = n;
+            }
+            "font_weight" => {
+                let n = num()?;
+                if n.fract() != 0.0 || !(100.0..=900.0).contains(&n) || (n as u32) % 100 != 0 {
+                    return Err(failed("`font_weight` must be 100, 200, ... or 900"));
+                }
+                props.weight = n as u16;
+            }
+            "line_height" => {
+                let n = num()?;
+                if n <= 0.0 {
+                    return Err(failed("`line_height` must be greater than 0"));
+                }
+                props.line_height = n;
+            }
+            "letter_spacing" => props.letter_spacing = num()?,
+            "text_align" => {
+                props.align = match v.as_str() {
+                    Some("left") => TextAlign::Left,
+                    Some("center") => TextAlign::Center,
+                    Some("right") => TextAlign::Right,
+                    _ => return Err(failed("`text_align` must be `left`, `center` or `right`")),
+                }
+            }
+            other => return Err(failed(format!("unsupported text property `{other}`"))),
+        }
+    }
+    let wrap_w = patch.w.unwrap_or(node.w);
+    let (mw, mh) = fonts().measure(&props, (!props.auto_width).then_some(wrap_w));
+    if mh > 0.0 {
+        patch.h = Some(mh);
+        if props.auto_width {
+            patch.w = Some(mw.max(1.0));
+        }
+    }
+    patch.text = Some(Some(props));
+    Ok(())
+}
+
+/// Sets the string of text node `id` in `patch` and fits the node to the new content.
+pub fn apply_text_string(graph: &SceneGraph, id: NodeId, string: &str, patch: &mut PropPatch) -> CommandResult<()> {
+    apply_text_edit(graph, id, Some(string), &serde_json::Map::new(), patch)
+}
 /// A batch deleting `ids`. The root is skipped, and so is any node whose ancestor is also
 /// listed (it goes with the ancestor). Returns `None` when nothing is left to delete.
 pub fn build_delete(graph: &SceneGraph, ids: &[NodeId]) -> Option<Op> {
@@ -244,7 +404,13 @@ impl From<ResizeHandle> for Handle {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
 #[serde(tag = "type")]
 pub enum GestureStart {
-    Move,
+    /// Moves the selection. With duplicate (Alt held), the selection is first copied and the
+    /// copies are moved; the copy and the move form one history entry. The copies stay even if
+    /// the gesture ends without movement, and they are created unlocked.
+    Move {
+        #[serde(default)]
+        duplicate: bool,
+    },
     Resize { handle: ResizeHandle },
     /// Marquee selection starting at a world point.
     Marquee { x: f64, y: f64 },
@@ -302,6 +468,40 @@ fn gesture_err(e: GestureError) -> crate::commands::CommandError {
     failed(format!("gesture rejected: {e:?}"))
 }
 
+/// Applies `op` inside the open history gesture and queues it for autosave.
+fn apply_in_gesture(session: &mut Session, op: Op) -> CommandResult<()> {
+    let inverse = session.graph.apply(op.clone()).map_err(|e| failed(format!("{e:?}")))?;
+    session.history.commit(op, inverse);
+    session.persist_gesture_step();
+    Ok(())
+}
+
+/// Opens the history gesture and copies `ids` into it, unlocking the top-level copies so they
+/// can be moved. Returns the copies. Fails without changing anything if an ancestor of a
+/// selected node is locked (its copy could not be moved).
+fn duplicate_in_gesture(session: &mut Session, ids: &[NodeId]) -> CommandResult<Vec<NodeId>> {
+    for &id in ids {
+        if let Some(p) = session.graph.parent(id) {
+            if is_locked(&session.graph, p) {
+                return Err(failed("gesture rejected: node is inside a locked parent"));
+            }
+        }
+    }
+    session.begin_gesture();
+    let (ops, copies) = stratum_core::scene::duplicate_ops(&session.graph, ids, (0.0, 0.0), new_node_id);
+    if ops.is_empty() {
+        session.end_gesture();
+        return Err(failed("nothing to duplicate"));
+    }
+    apply_in_gesture(session, Op::Batch(ops))?;
+    for &c in &copies {
+        if session.graph.get(c).is_some_and(|d| d.locked) {
+            apply_in_gesture(session, Op::SetProps { id: c, props: PropPatch { locked: Some(false), ..Default::default() } })?;
+        }
+    }
+    Ok(copies)
+}
+
 /// Starts a gesture over `selection`. Locked nodes are rejected without changing anything.
 pub fn begin_gesture(
     session: &mut Session,
@@ -309,10 +509,14 @@ pub fn begin_gesture(
     start: GestureStart,
 ) -> CommandResult<ActiveGesture> {
     match start {
-        GestureStart::Move => {
-            let ids = selection.iter().map(|s| parse_id(s)).collect::<CommandResult<Vec<_>>>()?;
+        GestureStart::Move { duplicate } => {
+            let mut ids = selection.iter().map(|s| parse_id(s)).collect::<CommandResult<Vec<_>>>()?;
+            if duplicate {
+                ids = duplicate_in_gesture(session, &ids)?;
+            }
             let g = MoveGesture::begin(&session.graph, &mut session.history, &ids).map_err(gesture_err)?;
-            Ok(ActiveGesture::Move(g, selection.to_vec()))
+            let ids = if duplicate { ids.into_iter().map(format_id).collect() } else { selection.to_vec() };
+            Ok(ActiveGesture::Move(g, ids))
         }
         GestureStart::Resize { handle } => {
             let first = selection.first().ok_or_else(|| failed("nothing selected"))?;
@@ -484,7 +688,7 @@ mod tests {
         let (mut s, dir) = session();
         let r = create(&mut s, NodeKind::Rectangle, (10.0, 10.0, 50.0, 50.0));
         let id = format_id(r);
-        let g = begin_gesture(&mut s, &[id.clone()], GestureStart::Move).unwrap();
+        let g = begin_gesture(&mut s, &[id.clone()], GestureStart::Move { duplicate: false }).unwrap();
         for i in 1..=5 {
             let u = GestureUpdate { dx: i as f64 * 3.0, dy: 0.5, x: 0.0, y: 0.0, zoom: 1.0, disable_snap: true, constrain: false };
             let fb = update_gesture(&mut s, &g, u).unwrap();
@@ -506,11 +710,44 @@ mod tests {
     }
 
     #[test]
+    fn alt_move_gesture_moves_unlocked_copies_in_one_undo_entry() {
+        let (mut s, dir) = session();
+        let r = create(&mut s, NodeKind::Rectangle, (10.0, 10.0, 50.0, 50.0));
+        s.apply(Op::SetProps { id: r, props: PropPatch { locked: Some(true), ..Default::default() } }).unwrap();
+        let before = s.graph.clone();
+        let entries = s.history.undo_entries().len();
+
+        let g = begin_gesture(&mut s, &[format_id(r)], GestureStart::Move { duplicate: true }).unwrap();
+        let copy_ids = match &g {
+            ActiveGesture::Move(_, ids) => ids.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(copy_ids.len(), 1);
+        let copy = parse_id(&copy_ids[0]).unwrap();
+        assert_ne!(copy, r);
+        let u = GestureUpdate { dx: 30.0, dy: 5.0, x: 0.0, y: 0.0, zoom: 1.0, disable_snap: true, constrain: false };
+        update_gesture(&mut s, &g, u).unwrap();
+        end_gesture(&mut s);
+
+        assert_eq!(s.history.undo_entries().len(), entries + 1);
+        let (o, c) = (s.graph.get(r).unwrap(), s.graph.get(copy).unwrap());
+        assert_eq!((o.x, o.y, o.locked), (10.0, 10.0, true));
+        assert_eq!((c.x, c.y, c.locked), (40.0, 15.0, false));
+        let after = s.graph.clone();
+        assert!(s.undo());
+        assert_eq!(s.graph, before);
+        assert!(s.redo());
+        assert_eq!(s.graph, after);
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn move_snaps_and_reports_guides_and_locked_is_rejected() {
         let (mut s, dir) = session();
         let a = create(&mut s, NodeKind::Rectangle, (0.0, 0.0, 100.0, 100.0));
         let b = create(&mut s, NodeKind::Rectangle, (300.0, 300.0, 50.0, 50.0));
-        let g = begin_gesture(&mut s, &[format_id(b)], GestureStart::Move).unwrap();
+        let g = begin_gesture(&mut s, &[format_id(b)], GestureStart::Move { duplicate: false }).unwrap();
         let u = GestureUpdate { dx: -197.0, dy: -150.0, x: 0.0, y: 0.0, zoom: 1.0, disable_snap: false, constrain: false };
         let fb = update_gesture(&mut s, &g, u).unwrap();
         assert!(fb.guides.iter().any(|g| g.vertical && g.position == 100.0));
@@ -518,7 +755,7 @@ mod tests {
         end_gesture(&mut s);
         s.apply(Op::SetProps { id: a, props: stratum_core::scene::PropPatch { locked: Some(true), ..Default::default() } })
             .unwrap();
-        assert!(begin_gesture(&mut s, &[format_id(a)], GestureStart::Move).is_err());
+        assert!(begin_gesture(&mut s, &[format_id(a)], GestureStart::Move { duplicate: false }).is_err());
         assert!(!s.history.in_gesture());
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
@@ -558,6 +795,45 @@ mod tests {
             let br = vp.world_to_screen(Point::new(x + w, y + h));
             assert!(tl.x >= 0.0 && tl.y >= 0.0 && br.x <= 800.0 && br.y <= 600.0);
         }
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn create_vector_uses_tight_bounds_defaults_and_is_one_undo() {
+        let (mut s, dir) = session();
+        let frame = create(&mut s, NodeKind::Frame, (100.0, 100.0, 200.0, 200.0));
+        let before = s.graph.clone();
+        // Cubic from (110, 110) to (130, 110) bulging down to y = 185 (control points at 210).
+        let segs = [
+            PathSegment::MoveTo { x: 110.0, y: 110.0 },
+            PathSegment::CubicTo { x1: 110.0, y1: 210.0, x2: 130.0, y2: 210.0, x: 130.0, y: 110.0 },
+        ];
+        let (op, id) = build_create_vector(&s.graph, &segs, false, None, None, None).unwrap();
+        s.apply(op).unwrap();
+        let n = s.graph.get(id).unwrap();
+        assert_eq!(s.graph.parent(id), Some(frame), "goes into the frame under the start point");
+        assert_eq!((n.x, n.y, n.w), (10.0, 10.0, 20.0));
+        assert!((n.h - 75.0).abs() < 1e-6, "tight bounds, not control points: {}", n.h);
+        assert!(n.fills.is_empty() && n.strokes.len() == 1 && n.strokes[0].width == 2.0, "open path: black 2px, no fill");
+        assert_eq!(n.path.as_ref().unwrap().cmds[0], PathCmd::MoveTo((0.0, 0.0)));
+        assert!(s.undo());
+        assert_eq!(s.graph, before);
+
+        // Closed paths get a grey fill and a trailing Close; bad input is rejected.
+        let tri = [
+            PathSegment::MoveTo { x: 500.0, y: 500.0 },
+            PathSegment::LineTo { x: 540.0, y: 500.0 },
+            PathSegment::LineTo { x: 520.0, y: 530.0 },
+        ];
+        let (op, id) = build_create_vector(&s.graph, &tri, true, None, None, None).unwrap();
+        s.apply(op).unwrap();
+        let n = s.graph.get(id).unwrap();
+        assert_eq!((s.graph.parent(id), n.fills.len()), (Some(s.graph.root()), 1));
+        assert_eq!(n.path.as_ref().unwrap().cmds.last(), Some(&PathCmd::Close));
+        assert!(build_create_vector(&s.graph, &tri[..1], false, None, None, None).is_err());
+        let nan = [PathSegment::MoveTo { x: f64::NAN, y: 0.0 }, PathSegment::LineTo { x: 1.0, y: 1.0 }];
+        assert!(build_create_vector(&s.graph, &nan, false, None, None, None).is_err());
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }

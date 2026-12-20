@@ -286,8 +286,9 @@ pub fn end_gesture(state: State<'_, AppState>) -> CommandResult<()> {
     Ok(())
 }
 
-/// Creates a node of `kind` (`frame`, `rectangle`, `ellipse` or `text`) whose world-space
-/// rectangle is `(x, y, w, h)`. Without `parent` it goes into the frame under `(x, y)`, else
+/// Creates a node of `kind` (`frame`, `rectangle`, `ellipse`, `text`, `line`, `arrow`,
+/// `polygon` or `star`) whose world-space rectangle is `(x, y, w, h)`. For `line` and `arrow`
+/// the signs of `w` and `h` give the drag direction (the start point is `(x, y)`). Without `parent` it goes into the frame under `(x, y)`, else
 /// the page root. The new node becomes the selection.
 #[tauri::command]
 #[specta::specta]
@@ -342,7 +343,7 @@ pub fn selection_bounds(state: State<'_, AppState>) -> Vec<NodeBounds> {
 }
 
 /// Builds the op for a set of property patches. Supported keys: `name`, `x`, `y`, `w`, `h`,
-/// `opacity`, `corner_radius`, `visible`, `locked`, `fills`, `strokes` (wire format in
+/// `opacity`, `corner_radius`, `point_count`, `inner_ratio`, `visible`, `locked`, `fills`, `strokes` (wire format in
 /// `inspector.rs`). Anything else is rejected.
 pub(crate) fn props_op(patches: &[PropsPatch]) -> CommandResult<Op> {
     let mut ops = Vec::with_capacity(patches.len());
@@ -362,6 +363,21 @@ pub(crate) fn props_op(patches: &[PropsPatch]) -> CommandResult<Op> {
                 "h" => patch.h = Some(num(k, v)?),
                 "opacity" => patch.opacity = Some(num(k, v)?),
                 "corner_radius" => patch.corner_radius = Some(num(k, v)?),
+                "point_count" => {
+                    let n = num(k, v)?;
+                    let (lo, hi) = (f64::from(stratum_core::shape::MIN_POINTS), f64::from(stratum_core::shape::MAX_POINTS));
+                    if n.fract() != 0.0 || !(lo..=hi).contains(&n) {
+                        return Err(failed(format!("`point_count` must be an integer from {lo} to {hi}")));
+                    }
+                    patch.point_count = Some(n as u32);
+                }
+                "inner_ratio" => {
+                    let n = num(k, v)?;
+                    if !(n > 0.0 && n < 1.0) {
+                        return Err(failed("`inner_ratio` must be between 0 and 1"));
+                    }
+                    patch.inner_ratio = Some(n);
+                }
                 "visible" => patch.visible = Some(flag(k, v)?),
                 "locked" => patch.locked = Some(flag(k, v)?),
                 "fills" => patch.fills = Some(crate::inspector::parse_fills(v)?),

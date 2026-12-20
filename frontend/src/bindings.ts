@@ -85,8 +85,9 @@ async endGesture() : Promise<Result<null, CommandError>> {
 }
 },
 /**
- * Creates a node of `kind` (`frame`, `rectangle`, `ellipse` or `text`) whose world-space
- * rectangle is `(x, y, w, h)`. Without `parent` it goes into the frame under `(x, y)`, else
+ * Creates a node of `kind` (`frame`, `rectangle`, `ellipse`, `text`, `line`, `arrow`,
+ * `polygon` or `star`) whose world-space rectangle is `(x, y, w, h)`. For `line` and `arrow`
+ * the signs of `w` and `h` give the drag direction (the start point is `(x, y)`). Without `parent` it goes into the frame under `(x, y)`, else
  * the page root. The new node becomes the selection.
  */
 async createNode(kind: string, x: number, y: number, w: number, h: number, parent: string | null) : Promise<Result<string, CommandError>> {
@@ -263,6 +264,25 @@ async selectedProps() : Promise<Result<NodeProps[], CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async getPageSettings() : Promise<Result<PageSettingsInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_page_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Updates the page settings as one undoable edit. A patch that changes nothing is not recorded.
+ */
+async setPageSettings(patch: PageSettingsPatch) : Promise<Result<PageSettingsInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_page_settings", { patch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -376,7 +396,39 @@ export type NodeBounds = { id: string; x: number; y: number; w: number; h: numbe
 /**
  * The Inspector-visible properties of one node.
  */
-export type NodeProps = { id: string; kind: string; x: number; y: number; w: number; h: number; opacity: number; corner_radius: number; fills: PaintInfo[]; strokes: StrokeInfo[] }
+export type NodeProps = { id: string; kind: string; x: number; y: number; w: number; h: number; opacity: number; corner_radius: number; 
+/**
+ * Polygon vertex count or star point count; 0 for other kinds.
+ */
+point_count: number; 
+/**
+ * Star inner radius divided by outer radius.
+ */
+inner_ratio: number; fills: PaintInfo[]; strokes: StrokeInfo[] }
+/**
+ * Page settings as sent to the frontend.
+ */
+export type PageSettingsInfo = { 
+/**
+ * Background colour as `#rrggbb`.
+ */
+color: string; 
+/**
+ * Background opacity, 0 to 1.
+ */
+opacity: number; 
+/**
+ * Whether the background is shown. When hidden the canvas uses the default colour (#e5e5e5).
+ */
+visible: boolean; show_in_exports: boolean }
+/**
+ * Partial update of the page settings. Absent fields stay unchanged.
+ */
+export type PageSettingsPatch = { 
+/**
+ * `#rrggbb` (an alpha part, if present, is ignored; use `opacity`).
+ */
+color: string | null; opacity: number | null; visible: boolean | null; show_in_exports: boolean | null }
 export type PaintInfo = { 
 /**
  * `"solid"` or `"image"`.

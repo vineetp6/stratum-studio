@@ -7,6 +7,7 @@ pub mod history;
 pub mod paged;
 pub mod scene;
 pub mod serializer;
+pub mod shape;
 pub mod viewport;
 pub mod snap;
 pub mod spatial;

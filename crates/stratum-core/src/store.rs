@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 
 use crate::history::{History, HistoryEntry};
 use crate::scene::{
-    NodeData, NodeId, NodeKind, Op, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
+    NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
 };
 
 /// Highest schema version this build can read and write.
@@ -190,6 +190,10 @@ fn kind_name(k: NodeKind) -> &'static str {
         NodeKind::Rectangle => "rectangle",
         NodeKind::Ellipse => "ellipse",
         NodeKind::Text => "text",
+        NodeKind::Line => "line",
+        NodeKind::Arrow => "arrow",
+        NodeKind::Polygon => "polygon",
+        NodeKind::Star => "star",
     }
 }
 
@@ -199,6 +203,10 @@ pub(crate) fn kind_from_name(s: &str) -> Result<NodeKind, StoreError> {
         "rectangle" => NodeKind::Rectangle,
         "ellipse" => NodeKind::Ellipse,
         "text" => NodeKind::Text,
+        "line" => NodeKind::Line,
+        "arrow" => NodeKind::Arrow,
+        "polygon" => NodeKind::Polygon,
+        "star" => NodeKind::Star,
         other => return corrupt(format!("unknown node kind {other:?}")),
     })
 }
@@ -284,9 +292,28 @@ fn vec_from_json<T>(v: &Value, key: &str, f: fn(&Value) -> Result<T, StoreError>
         .collect()
 }
 
+fn page_to_json(p: &PageSettings) -> Value {
+    json!({
+        "r": p.color.r, "g": p.color.g, "b": p.color.b,
+        "opacity": p.opacity, "visible": p.visible, "show_in_exports": p.show_in_exports,
+    })
+}
+
+/// Missing fields fall back to the defaults.
+fn page_from_json(v: &Value) -> PageSettings {
+    let def = PageSettings::default();
+    let f = |k: &str, d: f64| v.get(k).and_then(Value::as_f64).unwrap_or(d);
+    PageSettings {
+        color: Rgba { r: f("r", def.color.r), g: f("g", def.color.g), b: f("b", def.color.b), a: 1.0 },
+        opacity: f("opacity", def.opacity),
+        visible: v.get("visible").and_then(Value::as_bool).unwrap_or(def.visible),
+        show_in_exports: v.get("show_in_exports").and_then(Value::as_bool).unwrap_or(def.show_in_exports),
+    }
+}
+
 /// JSON of the properties that have no dedicated column.
 fn props_to_json(d: &NodeData) -> Value {
-    json!({
+    let mut v = json!({
         "name": d.name,
         "visible": d.visible,
         "locked": d.locked,
@@ -295,7 +322,15 @@ fn props_to_json(d: &NodeData) -> Value {
         "strokes": d.strokes.iter().map(stroke_to_json).collect::<Vec<_>>(),
         "corner_radius": d.corner_radius,
         "text": d.text.as_ref().map(text_to_json),
-    })
+        "point_count": d.point_count,
+        "inner_ratio": d.inner_ratio,
+        "flip": d.flip,
+    });
+    // Only written when non-default, so older stores and ordinary nodes carry no page data.
+    if d.page != PageSettings::default() {
+        v["page"] = page_to_json(&d.page);
+    }
+    v
 }
 
 fn node_from_parts(
@@ -323,6 +358,14 @@ fn node_from_parts(
         strokes: vec_from_json(props, "strokes", stroke_from_json)?,
         corner_radius: f64_of(props, "corner_radius")?,
         text,
+        // Optional so stores written before these shapes existed still load.
+        point_count: props
+            .get("point_count")
+            .and_then(Value::as_u64)
+            .map_or_else(|| crate::shape::default_point_count(kind), |n| n as u32),
+        inner_ratio: props.get("inner_ratio").and_then(Value::as_f64).unwrap_or(crate::shape::DEFAULT_INNER_RATIO),
+        flip: props.get("flip").and_then(Value::as_bool).unwrap_or(false),
+        page: props.get("page").map(page_from_json).unwrap_or_default(),
     })
 }
 
@@ -361,6 +404,9 @@ fn patch_to_json(p: &PropPatch) -> Value {
         m.insert("strokes".into(), Value::Array(v.iter().map(stroke_to_json).collect()));
     }
     if let Some(v) = p.corner_radius { m.insert("corner_radius".into(), json!(v)); }
+    if let Some(v) = p.point_count { m.insert("point_count".into(), json!(v)); }
+    if let Some(v) = p.inner_ratio { m.insert("inner_ratio".into(), json!(v)); }
+    if let Some(v) = &p.page { m.insert("page".into(), page_to_json(v)); }
     if let Some(v) = &p.text {
         m.insert("text".into(), v.as_ref().map_or(Value::Null, text_to_json));
     }
@@ -382,6 +428,9 @@ fn patch_from_json(v: &Value) -> Result<PropPatch, StoreError> {
         fills: v.get("fills").map(|_| vec_from_json(v, "fills", paint_from_json)).transpose()?,
         strokes: v.get("strokes").map(|_| vec_from_json(v, "strokes", stroke_from_json)).transpose()?,
         corner_radius: opt_f64("corner_radius")?,
+        point_count: v.get("point_count").and_then(Value::as_u64).map(|n| n as u32),
+        inner_ratio: opt_f64("inner_ratio")?,
+        page: v.get("page").map(page_from_json),
         text: match v.get("text") {
             None => None,
             Some(Value::Null) => Some(None),
@@ -809,9 +858,18 @@ impl Store {
             conn.prepare("SELECT id, parent, kind, x, y, w, h, props FROM nodes ORDER BY parent, sort_key")?;
         let mut rows = stmt.query([])?;
         let mut by_parent: HashMap<NodeId, Vec<NodeData>> = HashMap::new();
+        let mut page = PageSettings::default();
         while let Some(r) = rows.next()? {
             let id = id_from_blob(&r.get::<_, Vec<u8>>(0)?)?;
-            let Some(parent) = r.get::<_, Option<Vec<u8>>>(1)? else { continue };
+            let Some(parent) = r.get::<_, Option<Vec<u8>>>(1)? else {
+                // The root row only carries the page settings (absent in older stores).
+                if id == root {
+                    let props: Value = serde_json::from_str(&r.get::<_, String>(7)?)
+                        .map_err(|e| StoreError::Corrupt(e.to_string()))?;
+                    page = props.get("page").map(page_from_json).unwrap_or_default();
+                }
+                continue;
+            };
             let parent = id_from_blob(&parent)?;
             let kind = kind_from_name(&r.get::<_, String>(2)?)?;
             let props: Value = serde_json::from_str(&r.get::<_, String>(7)?)
@@ -821,6 +879,11 @@ impl Store {
         }
 
         let mut graph = SceneGraph::new(root);
+        if page != PageSettings::default() {
+            graph
+                .apply(Op::SetProps { id: root, props: PropPatch { page: Some(page), ..Default::default() } })
+                .map_err(|e| StoreError::Corrupt(format!("invalid stored page settings: {e:?}")))?;
+        }
         let mut queue = VecDeque::from([root]);
         while let Some(pid) = queue.pop_front() {
             for (index, data) in by_parent.remove(&pid).unwrap_or_default().into_iter().enumerate() {
@@ -1132,4 +1195,29 @@ mod tests {
         assert_eq!(s.pending(), 0);
         assert_eq!(history_count(&s), 1);
     }
-}
+
+    #[test]
+    fn page_settings_persist_and_old_rows_load_with_defaults() {
+        let db = TempDb::new();
+        let mut g = SceneGraph::new(NodeId(0));
+        let page = PageSettings {
+            color: Rgba { r: 0.1, g: 0.2, b: 0.3, a: 1.0 },
+            opacity: 0.4,
+            visible: false,
+            show_in_exports: true,
+        };
+        {
+            let s = Store::open(&db.0).unwrap();
+            s.init_document(&g).unwrap();
+            commit(&s, &mut g, Op::SetProps { id: NodeId(0), props: PropPatch { page: Some(page), ..Default::default() } });
+            wait_pending_zero(&s, Duration::from_millis(500));
+        }
+        let s = Store::open(&db.0).unwrap();
+        assert_eq!(s.load_graph().unwrap().unwrap().page_settings(), page);
+        // A root row written before page settings existed has no "page" key.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_remove(props, '$.page') WHERE parent IS NULL", []).unwrap());
+        assert_eq!(s.load_graph().unwrap().unwrap().page_settings(), PageSettings::default());
+        // The history patch round-trips.
+        let op = Op::SetProps { id: NodeId(0), props: PropPatch { page: Some(page), ..Default::default() } };
+        assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
+    }}

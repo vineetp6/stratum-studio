@@ -3,7 +3,7 @@
 //! The command thread builds a [`RenderSnapshot`] from the scene graph and hands it to
 //! the render thread, so the renderer never touches the live graph.
 
-use stratum_core::scene::{NodeId, NodeKind, Paint, SceneGraph, Stroke, TextProps};
+use stratum_core::scene::{NodeId, NodeKind, PageSettings, Paint, SceneGraph, Stroke, TextProps};
 use stratum_core::viewport::{Point, Rect, Size, Viewport};
 
 /// One visible node, resolved to world coordinates.
@@ -19,12 +19,27 @@ pub struct RenderNode {
     pub strokes: Vec<Stroke>,
     pub corner_radius: f64,
     pub text: Option<TextProps>,
+    pub point_count: u32,
+    pub inner_ratio: f64,
+    pub flip: bool,
 }
 
 /// Visible nodes in draw order, bottom to top.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RenderSnapshot {
     pub nodes: Vec<RenderNode>,
+    /// Opaque canvas background (RGB, 0..=1) taken from the document's page settings.
+    /// `None` leaves the backend's own background (white) in place.
+    pub background: Option<[f64; 3]>,
+}
+
+/// Canvas background for the page settings: the page colour at the page opacity, composited
+/// over white so the frame stays opaque. When the page background is hidden the default
+/// page colour (E5E5E5) is used, so hiding it never exposes a transparent canvas.
+pub fn page_background(page: &PageSettings) -> [f64; 3] {
+    let (c, a) = if page.visible { (page.color, page.opacity.clamp(0.0, 1.0)) } else { (PageSettings::default().color, 1.0) };
+    let over_white = |v: f64| v.clamp(0.0, 1.0) * a + (1.0 - a);
+    [over_white(c.r), over_white(c.g), over_white(c.b)]
 }
 
 /// World-space rectangle covered by a screen of `screen` size under `viewport`.
@@ -89,9 +104,12 @@ impl RenderSnapshot {
                 strokes: data.strokes.clone(),
                 corner_radius: data.corner_radius,
                 text: data.text.clone(),
+                point_count: data.point_count,
+                inner_ratio: data.inner_ratio,
+                flip: data.flip,
             });
         }
-        RenderSnapshot { nodes }
+        RenderSnapshot { nodes, background: Some(page_background(&graph.page_settings())) }
     }
 }
 

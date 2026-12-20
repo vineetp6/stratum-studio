@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use crate::scene::{
-    NodeData, NodeId, NodeKind, Op, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
+    NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
 };
 
 /// Highest format version this build reads and the version it writes.
@@ -151,6 +151,10 @@ fn kind_str(k: NodeKind) -> &'static str {
         NodeKind::Rectangle => "rectangle",
         NodeKind::Ellipse => "ellipse",
         NodeKind::Text => "text",
+        NodeKind::Line => "line",
+        NodeKind::Arrow => "arrow",
+        NodeKind::Polygon => "polygon",
+        NodeKind::Star => "star",
     }
 }
 
@@ -182,6 +186,44 @@ fn paint_json(p: &Paint) -> Json {
     }
 }
 
+fn page_json(p: &PageSettings) -> Json {
+    obj(vec![
+        (
+            "color",
+            obj(vec![("b", Json::Num(p.color.b)), ("g", Json::Num(p.color.g)), ("r", Json::Num(p.color.r))]),
+        ),
+        ("opacity", Json::Num(p.opacity)),
+        ("showInExports", Json::Bool(p.show_in_exports)),
+        ("visible", Json::Bool(p.visible)),
+    ])
+}
+
+fn parse_page(v: &Json, path: &str) -> Result<PageSettings, ParseError> {
+    let m = as_obj(v, path)?;
+    only_keys(m, &["color", "opacity", "showInExports", "visible"], path)?;
+    let mut p = PageSettings::default();
+    if let Some(c) = m.get("color") {
+        let cp = field(path, "color");
+        let cm = as_obj(c, &cp)?;
+        only_keys(cm, &["r", "g", "b"], &cp)?;
+        for (k, slot) in [("r", &mut p.color.r), ("g", &mut p.color.g), ("b", &mut p.color.b)] {
+            if cm.contains_key(k) {
+                *slot = req_num(cm, k, &cp)?;
+            }
+        }
+    }
+    if m.contains_key("opacity") {
+        p.opacity = req_num(m, "opacity", path)?;
+    }
+    if let Some(b) = m.get("showInExports") {
+        p.show_in_exports = as_bool(b, &field(path, "showInExports"))?;
+    }
+    if let Some(b) = m.get("visible") {
+        p.visible = as_bool(b, &field(path, "visible"))?;
+    }
+    Ok(p)
+}
+
 fn node_json(d: &NodeData, children: &[NodeId]) -> Json {
     let mut m = BTreeMap::new();
     let mut put = |k: &str, v: Json| {
@@ -193,10 +235,19 @@ fn node_json(d: &NodeData, children: &[NodeId]) -> Json {
     put("cornerRadius", Json::Num(d.corner_radius));
     put("fills", Json::Arr(d.fills.iter().map(paint_json).collect()));
     put("h", Json::Num(d.h));
+    if matches!(d.kind, NodeKind::Line | NodeKind::Arrow) && d.flip {
+        put("flip", Json::Bool(true));
+    }
+    if d.kind == NodeKind::Star {
+        put("innerRatio", Json::Num(d.inner_ratio));
+    }
     put("kind", Json::Str(kind_str(d.kind).into()));
     put("locked", Json::Bool(d.locked));
     put("name", Json::Str(d.name.clone()));
     put("opacity", Json::Num(d.opacity));
+    if matches!(d.kind, NodeKind::Polygon | NodeKind::Star) {
+        put("pointCount", Json::Num(f64::from(d.point_count)));
+    }
     put(
         "strokes",
         Json::Arr(
@@ -235,7 +286,14 @@ pub fn to_canonical_json(doc: &Document) -> String {
     while let Some(id) = stack.pop() {
         let data = g.get(id).expect("listed node exists");
         let children = g.children(id);
-        nodes.insert(id_str(id), node_json(data, children));
+        let mut nj = node_json(data, children);
+        // Optional: omitted when default so documents without page settings stay unchanged.
+        if id == g.root() && data.page != PageSettings::default() {
+            if let Json::Obj(m) = &mut nj {
+                m.insert("page".into(), page_json(&data.page));
+            }
+        }
+        nodes.insert(id_str(id), nj);
         stack.extend_from_slice(children);
     }
     let pages = doc
@@ -641,13 +699,51 @@ fn parse_text(v: &Json, path: &str) -> Result<TextProps, ParseError> {
     })
 }
 
+fn parse_shape_fields(
+    m: &BTreeMap<String, Json>,
+    kind: NodeKind,
+    d: &mut NodeData,
+    path: &str,
+) -> Result<(), ParseError> {
+    let allowed = |key: &str, ok: bool| -> Result<(), ParseError> {
+        if m.contains_key(key) && !ok {
+            return Err(ParseError::new(field(path, key), "not valid for this node kind"));
+        }
+        Ok(())
+    };
+    allowed("pointCount", matches!(kind, NodeKind::Polygon | NodeKind::Star))?;
+    allowed("innerRatio", kind == NodeKind::Star)?;
+    allowed("flip", matches!(kind, NodeKind::Line | NodeKind::Arrow))?;
+    if let Some(v) = m.get("pointCount") {
+        let p = field(path, "pointCount");
+        let n = as_num(v, &p)?;
+        let (lo, hi) = (f64::from(crate::shape::MIN_POINTS), f64::from(crate::shape::MAX_POINTS));
+        if n.fract() != 0.0 || !(lo..=hi).contains(&n) {
+            return Err(ParseError::new(p, format!("expected an integer from {lo} to {hi}")));
+        }
+        d.point_count = n as u32;
+    }
+    if let Some(v) = m.get("innerRatio") {
+        let p = field(path, "innerRatio");
+        let n = as_num(v, &p)?;
+        if !(n > 0.0 && n < 1.0) {
+            return Err(ParseError::new(p, "expected a number between 0 and 1 (exclusive)"));
+        }
+        d.inner_ratio = n;
+    }
+    if let Some(v) = m.get("flip") {
+        d.flip = as_bool(v, &field(path, "flip"))?;
+    }
+    Ok(())
+}
+
 fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>), ParseError> {
     let m = as_obj(v, path)?;
     only_keys(
         m,
         &[
-            "children", "cornerRadius", "fills", "h", "kind", "locked", "name", "opacity", "strokes", "text",
-            "visible", "w", "x", "y",
+            "children", "cornerRadius", "fills", "flip", "h", "innerRatio", "kind", "locked", "name", "opacity",
+            "page", "pointCount", "strokes", "text", "visible", "w", "x", "y",
         ],
         path,
     )?;
@@ -657,6 +753,10 @@ fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>
         "rectangle" => NodeKind::Rectangle,
         "ellipse" => NodeKind::Ellipse,
         "text" => NodeKind::Text,
+        "line" => NodeKind::Line,
+        "arrow" => NodeKind::Arrow,
+        "polygon" => NodeKind::Polygon,
+        "star" => NodeKind::Star,
         other => return Err(ParseError::new(kp, format!("unknown node kind \"{other}\""))),
     };
     let mut d = NodeData::new(id, kind, 0.0, 0.0, 0.0, 0.0);
@@ -671,6 +771,11 @@ fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>
     d.corner_radius = req_num(m, "cornerRadius", path)?;
     d.fills = parse_paints(req(m, "fills", path)?, &field(path, "fills"))?;
     d.strokes = parse_strokes(req(m, "strokes", path)?, &field(path, "strokes"))?;
+
+    parse_shape_fields(m, kind, &mut d, path)?;
+    if let Some(p) = m.get("page") {
+        d.page = parse_page(p, &field(path, "page"))?;
+    }
 
     match (kind == NodeKind::Text, m.get("text")) {
         (true, Some(t)) => d.text = Some(parse_text(t, &field(path, "text"))?),
@@ -715,6 +820,9 @@ fn full_patch(d: &NodeData) -> PropPatch {
         strokes: Some(d.strokes.clone()),
         corner_radius: Some(d.corner_radius),
         text: None,
+        point_count: None,
+        inner_ratio: None,
+        page: Some(d.page),
     }
 }
 
@@ -773,6 +881,9 @@ pub fn from_json(s: &str) -> Result<Document, ParseError> {
             };
             if !seen.insert(*cid) {
                 return Err(ParseError::new(cpath, "node appears more than once in the hierarchy"));
+            }
+            if cdata.page != PageSettings::default() {
+                return Err(ParseError::new(field(&parsed[cid].2, "page"), "only the root node may have page settings"));
             }
             graph
                 .apply(Op::Create { node: cdata.clone(), parent: pid, index: i })
@@ -845,6 +956,40 @@ mod tests {
     }
 
     #[test]
+    fn new_shape_kinds_round_trip() {
+        let mut g = SceneGraph::new(NodeId(0));
+        let mut mk = |i: u128, kind: NodeKind, f: &dyn Fn(&mut NodeData)| {
+            let mut d = NodeData::new(NodeId(i), kind, 1.0, 2.0, 30.0, 40.0);
+            f(&mut d);
+            g.apply(Op::Create { node: d, parent: NodeId(0), index: (i - 1) as usize }).unwrap();
+        };
+        mk(1, NodeKind::Line, &|d| {
+            d.flip = true;
+            d.strokes.push(Stroke { paint: Paint::Solid(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), width: 2.0 });
+        });
+        mk(2, NodeKind::Arrow, &|_| {});
+        mk(3, NodeKind::Polygon, &|d| d.point_count = 6);
+        mk(4, NodeKind::Star, &|d| {
+            d.point_count = 7;
+            d.inner_ratio = 0.5;
+        });
+        let doc = Document { graph: g, pages: vec![] };
+        let json = to_canonical_json(&doc);
+        assert!(json.contains("\"flip\": true") && json.contains("\"pointCount\": 7") && json.contains("\"innerRatio\": 0.5"));
+        let back = from_json(&json).unwrap();
+        assert_eq!(back, doc);
+        assert_eq!(to_canonical_json(&back), json);
+        // Defaults apply when the optional fields are absent.
+        let bare = json.replace("      \"pointCount\": 6,\n", "");
+        assert_eq!(from_json(&bare).unwrap().graph.get(NodeId(3)).unwrap().point_count, 3);
+        // Invalid values are rejected with a path.
+        let bad = json.replace("\"pointCount\": 7", "\"pointCount\": 2");
+        assert!(from_json(&bad).unwrap_err().path.ends_with(".pointCount"));
+        let bad = json.replace("\"innerRatio\": 0.5", "\"innerRatio\": 1.5");
+        assert!(from_json(&bad).unwrap_err().path.ends_with(".innerRatio"));
+    }
+
+    #[test]
     fn keys_are_sorted() {
         let json = to_canonical_json(&sample());
         let a = json.find("\"formatVersion\"").unwrap();
@@ -878,4 +1023,44 @@ mod tests {
         let bad = json.replacen(&format!("\"{child}\""), &format!("\"{}\"", id_str(NodeId(77))), 1);
         assert!(from_json(&bad).is_err());
     }
-}
+
+    fn custom_page() -> PageSettings {
+        PageSettings {
+            color: Rgba { r: 0.25, g: 0.5, b: 0.75, a: 1.0 },
+            opacity: 0.5,
+            visible: false,
+            show_in_exports: true,
+        }
+    }
+
+    #[test]
+    fn page_settings_round_trip_and_default_omits_the_field() {
+        let mut g = SceneGraph::new(NodeId(0));
+        let plain = to_canonical_json(&Document { graph: g.clone(), pages: vec![] });
+        assert!(!plain.contains("\"page\""), "default page settings are omitted");
+        assert_eq!(from_json(&plain).unwrap().graph.page_settings(), PageSettings::default());
+
+        g.apply(Op::SetProps { id: NodeId(0), props: PropPatch { page: Some(custom_page()), ..Default::default() } }).unwrap();
+        let doc = Document { graph: g, pages: vec![] };
+        let json = to_canonical_json(&doc);
+        assert!(json.contains("\"showInExports\": true"));
+        let back = from_json(&json).unwrap();
+        assert_eq!(back.graph.page_settings(), custom_page());
+        assert_eq!(to_canonical_json(&back), json);
+    }
+
+    #[test]
+    fn page_settings_partial_and_misplaced_fields() {
+        let mut g = SceneGraph::new(NodeId(0));
+        g.apply(Op::SetProps { id: NodeId(0), props: PropPatch { page: Some(custom_page()), ..Default::default() } }).unwrap();
+        let json = to_canonical_json(&Document { graph: g, pages: vec![] });
+        // Missing page fields take their defaults.
+        let start = json.find("\"page\"").unwrap();
+        let end = json[start..].find("\"pointCount\"").map_or_else(|| json[start..].find("\"strokes\"").unwrap(), |e| e) + start;
+        let partial = format!("{}\"page\": {{ \"opacity\": 0.25 }},\n    {}", &json[..start], &json[end..]);
+        let p = from_json(&partial).unwrap().graph.page_settings();
+        assert_eq!((p.opacity, p.visible, p.color), (0.25, true, PageSettings::default().color));
+        // Unknown page key is rejected.
+        let bad = json.replacen("\"showInExports\"", "\"bogus\"", 1);
+        assert!(from_json(&bad).is_err());
+    }}

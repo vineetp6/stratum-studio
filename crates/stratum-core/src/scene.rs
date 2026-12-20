@@ -15,6 +15,14 @@ pub enum NodeKind {
     Rectangle,
     Ellipse,
     Text,
+    /// Straight segment between two corners of its bounds (see NodeData::flip).
+    Line,
+    /// A line with an arrowhead at its end point.
+    Arrow,
+    /// Regular polygon with NodeData::point_count vertices.
+    Polygon,
+    /// Star with NodeData::point_count points and NodeData::inner_ratio.
+    Star,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,6 +31,27 @@ pub struct Rgba {
     pub g: f64,
     pub b: f64,
     pub a: f64,
+}
+
+/// Canvas (page) settings. Stored on the scene root node and meaningful only there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageSettings {
+    /// Background colour; the alpha channel is ignored (use `opacity`).
+    pub color: Rgba,
+    /// Background opacity, 0..=1.
+    pub opacity: f64,
+    /// Whether the background is shown. When hidden the renderer paints `PageSettings::default().color`.
+    pub visible: bool,
+    /// "Show in exports" flag. Stored and serialized only; there is no image export yet.
+    pub show_in_exports: bool,
+}
+
+impl Default for PageSettings {
+    /// Figma's defaults: E5E5E5 at 100%, visible, not shown in exports.
+    fn default() -> Self {
+        let c = 229.0 / 255.0;
+        PageSettings { color: Rgba { r: c, g: c, b: c, a: 1.0 }, opacity: 1.0, visible: true, show_in_exports: false }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +102,15 @@ pub struct NodeData {
     pub strokes: Vec<Stroke>,
     pub corner_radius: f64,
     pub text: Option<TextProps>,
+    /// Vertex count of a polygon or number of star points; 0 for other kinds.
+    pub point_count: u32,
+    /// Inner radius divided by outer radius of a star.
+    pub inner_ratio: f64,
+    /// Line and arrow: run from the bottom-left to the top-right corner instead of
+    /// top-left to bottom-right.
+    pub flip: bool,
+    /// Page settings; only the root node's value is used.
+    pub page: PageSettings,
 }
 
 impl NodeData {
@@ -93,6 +131,10 @@ impl NodeData {
             strokes: Vec::new(),
             corner_radius: 0.0,
             text: None,
+            point_count: crate::shape::default_point_count(kind),
+            inner_ratio: crate::shape::DEFAULT_INNER_RATIO,
+            flip: false,
+            page: PageSettings::default(),
         }
     }
 }
@@ -114,6 +156,10 @@ pub struct PropPatch {
     pub corner_radius: Option<f64>,
     /// `Some(None)` clears the text properties.
     pub text: Option<Option<TextProps>>,
+    pub point_count: Option<u32>,
+    pub inner_ratio: Option<f64>,
+    /// Root node only.
+    pub page: Option<PageSettings>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -188,7 +234,9 @@ impl SceneGraph {
             let e = &self.nodes[&nid];
             let (x, y) = (px + e.data.x, py + e.data.y);
             if nid != self.root {
-                updates.push((nid, Rect::new(x, y, e.data.w, e.data.h)));
+                // Lines and arrows get slack so a zero-width or zero-height one is still pickable.
+                let pad = if matches!(e.data.kind, NodeKind::Line | NodeKind::Arrow) { crate::shape::LINE_HIT_PAD } else { 0.0 };
+                updates.push((nid, Rect::new(x - pad, y - pad, e.data.w + 2.0 * pad, e.data.h + 2.0 * pad)));
             }
             for c in &e.children {
                 stack.push((*c, x, y));
@@ -201,6 +249,11 @@ impl SceneGraph {
 
     pub fn root(&self) -> NodeId {
         self.root
+    }
+
+    /// Page settings stored on the root node.
+    pub fn page_settings(&self) -> PageSettings {
+        self.nodes[&self.root].data.page
     }
 
     pub fn len(&self) -> usize {
@@ -256,6 +309,28 @@ impl SceneGraph {
         key
     }
 
+    /// Shape-accurate hit test for lines, arrows, polygons and stars; other kinds match
+    /// their whole bounds.
+    fn hits_shape(&self, id: NodeId, p: Point) -> bool {
+        let Some(e) = self.nodes.get(&id) else { return false };
+        let d = &e.data;
+        let Some((x, y)) = self.world_origin(id) else { return false };
+        let pt = (p.x, p.y);
+        match d.kind {
+            NodeKind::Line | NodeKind::Arrow => {
+                let (a, b) = crate::shape::line_endpoints(x, y, d.w, d.h, d.flip);
+                let slack = (d.strokes.iter().map(|s| s.width).fold(0.0, f64::max) / 2.0).max(crate::shape::LINE_HIT_PAD);
+                crate::shape::distance_to_segment(pt, a, b) <= slack
+            }
+            NodeKind::Polygon | NodeKind::Star => {
+                let v = crate::shape::node_vertices(d, x, y);
+                crate::shape::point_in_polygon(pt, &v)
+                    || v.iter().zip(v.iter().cycle().skip(1)).any(|(a, b)| crate::shape::distance_to_segment(pt, *a, *b) <= 1e-9)
+            }
+            _ => true,
+        }
+    }
+
     /// Topmost pickable node whose world bounds contain `p` (edges inclusive), or `None`.
     /// "Topmost" is the last node in depth-first paint order. Hidden or locked nodes, and
     /// all descendants of a hidden or locked node, are skipped, so a click falls through
@@ -264,7 +339,7 @@ impl SceneGraph {
         self.index
             .query_point(p)
             .into_iter()
-            .filter(|id| self.is_pickable(*id))
+            .filter(|id| self.is_pickable(*id) && self.hits_shape(*id, p))
             .map(|id| (self.paint_key(id), id))
             .max_by(|a, b| a.0.cmp(&b.0))
             .map(|(_, id)| id)
@@ -453,6 +528,12 @@ impl SceneGraph {
     }
 
     fn set_props(&mut self, id: NodeId, p: PropPatch) -> Result<Op, OpError> {
+        if !self.nodes.contains_key(&id) {
+            return Err(OpError::NotFound(id));
+        }
+        if p.page.is_some() && id != self.root {
+            return Err(OpError::InvalidProps(id));
+        }
         let e = self.nodes.get_mut(&id).ok_or(OpError::NotFound(id))?;
         if let Some(t) = &p.text {
             if t.is_some() != (e.data.kind == NodeKind::Text) {
@@ -473,6 +554,9 @@ impl SceneGraph {
         if let Some(v) = p.strokes { inv.strokes = Some(std::mem::replace(&mut d.strokes, v)); }
         if let Some(v) = p.corner_radius { inv.corner_radius = Some(std::mem::replace(&mut d.corner_radius, v)); }
         if let Some(v) = p.text { inv.text = Some(std::mem::replace(&mut d.text, v)); }
+        if let Some(v) = p.point_count { inv.point_count = Some(std::mem::replace(&mut d.point_count, v)); }
+        if let Some(v) = p.inner_ratio { inv.inner_ratio = Some(std::mem::replace(&mut d.inner_ratio, v)); }
+        if let Some(v) = p.page { inv.page = Some(std::mem::replace(&mut d.page, v)); }
         // A position change moves all descendants; a size change affects only this node.
         if inv.x.is_some() || inv.y.is_some() || inv.w.is_some() || inv.h.is_some() {
             self.reindex_subtree(id);
@@ -740,5 +824,30 @@ mod tests {
             g.apply(Op::Create { node: bad, parent: NodeId(0), index: 0 }),
             Err(OpError::InvalidProps(NodeId(1)))
         );
+    }
+
+    #[test]
+    fn hit_tests_follow_shape_geometry() {
+        let mut g = SceneGraph::new(NodeId(0));
+        // Horizontal line: zero height, still pickable near the segment.
+        let line = NodeData::new(NodeId(1), NodeKind::Line, 0.0, 50.0, 100.0, 0.0);
+        g.apply(Op::Create { node: line, parent: NodeId(0), index: 0 }).unwrap();
+        // Flipped diagonal line: bottom-left to top-right.
+        let mut diag = NodeData::new(NodeId(2), NodeKind::Arrow, 200.0, 0.0, 100.0, 100.0);
+        diag.flip = true;
+        g.apply(Op::Create { node: diag, parent: NodeId(0), index: 1 }).unwrap();
+        let tri = NodeData::new(NodeId(3), NodeKind::Polygon, 400.0, 0.0, 100.0, 100.0);
+        g.apply(Op::Create { node: tri, parent: NodeId(0), index: 2 }).unwrap();
+        let star = NodeData::new(NodeId(4), NodeKind::Star, 600.0, 0.0, 100.0, 100.0);
+        g.apply(Op::Create { node: star, parent: NodeId(0), index: 3 }).unwrap();
+
+        assert_eq!(g.hit_test(Point::new(50.0, 52.0)), Some(NodeId(1)));
+        assert_eq!(g.hit_test(Point::new(50.0, 60.0)), None);
+        assert_eq!(g.hit_test(Point::new(250.0, 50.0)), Some(NodeId(2)));
+        assert_eq!(g.hit_test(Point::new(210.0, 10.0)), None, "top-left corner is off the flipped diagonal");
+        assert_eq!(g.hit_test(Point::new(450.0, 60.0)), Some(NodeId(3)));
+        assert_eq!(g.hit_test(Point::new(402.0, 5.0)), None, "triangle corner area is empty");
+        assert_eq!(g.hit_test(Point::new(650.0, 50.0)), Some(NodeId(4)));
+        assert_eq!(g.hit_test(Point::new(603.0, 3.0)), None, "outside the star points");
     }
 }

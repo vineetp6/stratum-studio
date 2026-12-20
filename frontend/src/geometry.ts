@@ -8,11 +8,14 @@ export interface Rect {
 }
 
 /** Tools that create a node by dragging a rectangle. */
-export const CREATION_TOOLS = ["frame", "rectangle", "ellipse", "text"] as const;
+export const CREATION_TOOLS = ["frame", "rectangle", "ellipse", "text", "line", "arrow", "polygon", "star"] as const;
 export type CreationTool = (typeof CREATION_TOOLS)[number];
 
 export const isCreationTool = (t: string): t is CreationTool =>
   (CREATION_TOOLS as readonly string[]).includes(t);
+
+/** Tools whose created node follows the drag direction (start point to end point). */
+export const isLineTool = (t: string): boolean => t === "line" || t === "arrow";
 
 /** The rectangle spanned by two corners, whichever direction the drag went. */
 export function normalizeRect(x0: number, y0: number, x1: number, y1: number): Rect {

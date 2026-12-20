@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { commands, events, type NodeBounds, type ResizeHandle } from "./bindings";
-import { HANDLES, unionBounds, worldToScreenRect, worldToScreenX, worldToScreenY } from "./geometry";
+import { HANDLES, isLineTool, unionBounds, worldToScreenRect, worldToScreenX, worldToScreenY } from "./geometry";
 import { useViewStore } from "./viewStore";
 
 const HANDLE_SIZE = 8;
@@ -12,6 +12,7 @@ export function SelectionOverlay({ onHandleDown }: { onHandleDown: (h: ResizeHan
   const guides = useViewStore((s) => s.guides);
   const marquee = useViewStore((s) => s.marquee);
   const creation = useViewStore((s) => s.creation);
+  const tool = useViewStore((s) => s.tool);
   const [bounds, setBounds] = useState<NodeBounds[]>([]);
 
   // Refresh bounds when the selection or the scene changes.
@@ -87,7 +88,20 @@ export function SelectionOverlay({ onHandleDown }: { onHandleDown: (h: ResizeHan
           })()}
         />
       )}
-      {creation && (
+      {creation && isLineTool(tool) && (
+        <svg data-testid="creation-preview" className="absolute inset-0 h-full w-full">
+          <line
+            x1={worldToScreenX(viewport, creation.x)}
+            y1={worldToScreenY(viewport, creation.y)}
+            x2={worldToScreenX(viewport, creation.x + creation.w)}
+            y2={worldToScreenY(viewport, creation.y + creation.h)}
+            stroke="#60a5fa"
+            strokeWidth={1.5}
+            strokeDasharray="4 3"
+          />
+        </svg>
+      )}
+      {creation && !isLineTool(tool) && (
         <div
           data-testid="creation-preview"
           className="absolute border border-dashed border-blue-400 bg-blue-400/10"

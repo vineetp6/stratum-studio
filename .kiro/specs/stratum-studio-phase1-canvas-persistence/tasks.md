@@ -195,6 +195,26 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
 - [x] 18. Checkpoint: usable app
   - Ensure all tests pass and the app draws, lists layers and shows the menu when run with `tauri dev`, ask the user if questions arise.
 
+- [x] 19. Figma-style toolbar and design panel
+  - [x] 19.1 Add the new shape kinds: line, arrow, polygon and star
+    - Extend `NodeKind` in `stratum-core` with serializer and schema support, rendering in `stratum-render`, hit testing and creation through `create_node`
+    - Polygon and star store a point count (and star an inner radius ratio); line and arrow are created by dragging between two points
+    - _Requirements: 2.1, 4.4, 12.1, 12.7_
+  - [x] 19.2 Replace the top toolbar with a floating bottom toolbar
+    - Groups: Move/Hand dropdown, Frame, Shape dropdown (Rectangle, Line, Arrow, Ellipse, Polygon, Star) that remembers the last shape, Text
+    - Icon buttons with tooltips and keyboard shortcuts (V, H, F, R, L, Shift+L, O, T), active tool highlighted
+    - _Requirements: 4.4, 9.1_
+  - [x] 19.3 Add page settings to the document
+    - Page background colour and opacity, a visibility toggle, and a "Show in exports" flag, stored in the scene root, persisted, undoable, serialized in the `.stratum` file and used by the renderer as the canvas background
+    - _Requirements: 2.1, 10.4, 11.1, 12.1_
+  - [x] 19.4 Restructure the right panel as a Design tab
+    - Header with a Design tab and a zoom percentage dropdown (Zoom in, Zoom out, Zoom to fit, 50%, 100%, 200%)
+    - With nothing selected, show the Page section (hex colour and swatch, opacity %, eye toggle, "Show in exports" checkbox); with a selection, show the existing Inspector
+    - _Requirements: 3.2, 3.4, 5.8_
+
+- [x] 20. Checkpoint: toolbar and design panel
+  - Ensure all tests pass, ask the user if questions arise.
+
 ## Task Dependency Graph
 
 ```json
@@ -213,7 +233,12 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
     { "id": 10, "tasks": ["17.1"] },
     { "id": 11, "tasks": ["17.2"] },
     { "id": 12, "tasks": ["17.3"] },
-    { "id": 13, "tasks": ["18"] }
+    { "id": 13, "tasks": ["18"] },
+    { "id": 14, "tasks": ["19.1"] },
+    { "id": 15, "tasks": ["19.2"] },
+    { "id": 16, "tasks": ["19.3"] },
+    { "id": 17, "tasks": ["19.4"] },
+    { "id": 18, "tasks": ["20"] }
   ]
 }
 ```

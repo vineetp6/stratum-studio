@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use stratum_core::document::{new_node_id, Session};
 use stratum_core::gesture::{is_locked, marquee_select, GestureError, Handle, MoveGesture, ResizeGesture};
-use stratum_core::scene::{NodeData, NodeId, NodeKind, Op, Paint, Rgba, SceneGraph, TextAlign, TextProps};
+use stratum_core::scene::{NodeData, NodeId, NodeKind, Op, Paint, Rgba, SceneGraph, Stroke, TextAlign, TextProps};
 use stratum_core::snap::GuideAxis;
 use stratum_core::viewport::{Point, Rect, Size, Viewport};
 
@@ -16,6 +16,8 @@ use crate::commands::{failed, format_id, parse_id, CommandResult, NodeIdString, 
 /// Default size of a node created by a click without a drag.
 const DEFAULT_SIZE: (f64, f64) = (100.0, 100.0);
 const DEFAULT_TEXT_SIZE: (f64, f64) = (100.0, 24.0);
+/// Default size of a line or arrow created by a click: horizontal, 100 long.
+const DEFAULT_LINE_SIZE: (f64, f64) = (100.0, 0.0);
 /// Fraction of the content size added as margin by zoom-to-fit.
 const FIT_MARGIN: f64 = 0.05;
 
@@ -25,6 +27,10 @@ pub fn parse_kind(s: &str) -> Option<NodeKind> {
         "rectangle" => Some(NodeKind::Rectangle),
         "ellipse" => Some(NodeKind::Ellipse),
         "text" => Some(NodeKind::Text),
+        "line" => Some(NodeKind::Line),
+        "arrow" => Some(NodeKind::Arrow),
+        "polygon" => Some(NodeKind::Polygon),
+        "star" => Some(NodeKind::Star),
         _ => None,
     }
 }
@@ -54,7 +60,8 @@ pub fn frame_at(graph: &SceneGraph, x: f64, y: f64) -> Option<NodeId> {
 
 /// Builds the `Create` op for a new node whose world-space rectangle is `(x, y, w, h)`.
 /// Negative sizes (dragging up or left) are normalised. A zero-sized rectangle, as from a
-/// plain click, gets a default size. With `parent` of `None` the node goes into the frame
+/// plain click, gets a default size. For lines and arrows the signs of `w` and `h` give the
+/// direction: dragging up-right or down-left (opposite signs) sets `flip`. With `parent` of `None` the node goes into the frame
 /// under `(x, y)`, else the page root, with no layout constraints.
 pub fn build_create(
     graph: &SceneGraph,
@@ -63,6 +70,8 @@ pub fn build_create(
     parent: Option<NodeId>,
 ) -> (Op, NodeId) {
     let (mut x, mut y, mut w, mut h) = rect;
+    let is_line = matches!(kind, NodeKind::Line | NodeKind::Arrow);
+    let flip = is_line && (w < 0.0) != (h < 0.0) && w != 0.0 && h != 0.0;
     if w < 0.0 {
         x += w;
         w = -w;
@@ -71,10 +80,18 @@ pub fn build_create(
         y += h;
         h = -h;
     }
-    let (dw, dh) = if kind == NodeKind::Text { DEFAULT_TEXT_SIZE } else { DEFAULT_SIZE };
+    let (dw, dh) = match kind {
+        NodeKind::Text => DEFAULT_TEXT_SIZE,
+        NodeKind::Line | NodeKind::Arrow => DEFAULT_LINE_SIZE,
+        _ => DEFAULT_SIZE,
+    };
     if w < 1.0 && h < 1.0 {
         w = dw;
         h = dh;
+    } else if is_line {
+        // A perfectly horizontal or vertical line has a zero-sized axis.
+        w = if w < 1.0 { 0.0 } else { w };
+        h = if h < 1.0 { 0.0 } else { h };
     } else {
         w = w.max(1.0);
         h = h.max(1.0);
@@ -83,7 +100,16 @@ pub fn build_create(
     let (ox, oy) = graph.world_origin(parent).unwrap_or((0.0, 0.0));
     let id = new_node_id();
     let mut node = NodeData::new(id, kind, x - ox, y - oy, w, h);
+    node.flip = flip;
     match kind {
+        NodeKind::Line | NodeKind::Arrow => {
+            node.name = if kind == NodeKind::Line { "Line" } else { "Arrow" }.into();
+            node.strokes = vec![Stroke { paint: solid(0.0, 0.0, 0.0), width: stratum_core::shape::DEFAULT_LINE_WIDTH }];
+        }
+        NodeKind::Polygon | NodeKind::Star => {
+            node.name = if kind == NodeKind::Polygon { "Polygon" } else { "Star" }.into();
+            node.fills = vec![solid(0.85, 0.85, 0.85)];
+        }
         NodeKind::Frame => {
             node.name = "Frame".into();
             node.fills = vec![solid(1.0, 1.0, 1.0)];
@@ -345,6 +371,34 @@ mod tests {
     fn session() -> (Session, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("stratum-editing-{}-{}", std::process::id(), new_document_dir_name()));
         (Session::create(&dir, |_| {}).unwrap(), dir)
+    }
+
+    #[test]
+    fn new_shapes_get_defaults_and_line_direction() {
+        let g = SceneGraph::new(NodeId(0));
+        let node = |kind, rect| match build_create(&g, kind, rect, None).0 {
+            Op::Create { node, .. } => node,
+            _ => unreachable!(),
+        };
+        let p = node(NodeKind::Polygon, (0.0, 0.0, 50.0, 50.0));
+        assert_eq!((p.point_count, p.fills.len()), (3, 1));
+        let s = node(NodeKind::Star, (0.0, 0.0, 50.0, 50.0));
+        assert_eq!((s.point_count, s.inner_ratio), (5, 0.382));
+        // Drag down-right: no flip. Up-right (negative height) and down-left: flip.
+        let l = node(NodeKind::Line, (10.0, 10.0, 40.0, 30.0));
+        assert!(!l.flip && l.strokes.len() == 1 && l.fills.is_empty());
+        let up_right = node(NodeKind::Arrow, (10.0, 40.0, 40.0, -30.0));
+        assert!(up_right.flip);
+        assert_eq!((up_right.x, up_right.y, up_right.w, up_right.h), (10.0, 10.0, 40.0, 30.0));
+        let down_left = node(NodeKind::Line, (50.0, 10.0, -40.0, 30.0));
+        assert!(down_left.flip);
+        let up_left = node(NodeKind::Line, (50.0, 40.0, -40.0, -30.0));
+        assert!(!up_left.flip);
+        // Horizontal drag keeps a zero height; a click gives a default horizontal line.
+        let flat = node(NodeKind::Line, (0.0, 5.0, 30.0, 0.0));
+        assert_eq!((flat.w, flat.h), (30.0, 0.0));
+        let click = node(NodeKind::Line, (0.0, 5.0, 0.0, 0.0));
+        assert_eq!((click.w, click.h), (100.0, 0.0));
     }
 
     fn create(s: &mut Session, kind: NodeKind, rect: (f64, f64, f64, f64)) -> NodeId {

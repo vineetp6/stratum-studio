@@ -23,6 +23,8 @@ const props = (id: string, over: Partial<NodeProps> = {}): NodeProps => ({
   h: 50,
   opacity: 1,
   corner_radius: 0,
+  point_count: 0,
+  inner_ratio: 0.382,
   fills: [{ kind: "solid", color: "#ff0000ff", hash: null }],
   strokes: [],
   ...over,
@@ -55,6 +57,22 @@ describe("Inspector", () => {
     expect((screen.getByLabelText("Opacity %") as HTMLInputElement).value).toBe("50");
     expect((screen.getByLabelText("Radius") as HTMLInputElement).value).toBe("4");
     expect((screen.getByLabelText("Fill color") as HTMLInputElement).value).toBe("#ff0000");
+  });
+
+  it("edits star points and inner ratio, and hides them for other kinds", async () => {
+    select([props("s", { kind: "star", point_count: 5, inner_ratio: 0.382 })]);
+    render(<Inspector />);
+    const pts = (await screen.findByLabelText("Points")) as HTMLInputElement;
+    expect(pts.value).toBe("5");
+    expect((screen.getByLabelText("Inner %") as HTMLInputElement).value).toBe("38.2");
+    fireEvent.change(pts, { target: { value: "7" } });
+    fireEvent.keyDown(pts, { key: "Enter" });
+    await waitFor(() => expect(m.setProps).toHaveBeenCalledWith([{ node_id: "s", json: JSON.stringify({ point_count: 7 }) }]));
+    cleanup();
+    select([props("r")]);
+    render(<Inspector />);
+    await screen.findByLabelText("X");
+    expect(screen.queryByLabelText("Points")).toBeNull();
   });
 
   it("commits a position edit through setProps", async () => {

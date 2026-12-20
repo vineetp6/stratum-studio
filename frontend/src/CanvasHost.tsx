@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { commands, events, type GestureStart, type GestureUpdate, type ResizeHandle } from "./bindings";
-import { isCreationTool, normalizeRect, worldDelta, type CreationTool } from "./geometry";
+import { isCreationTool, isLineTool, normalizeRect, worldDelta, type CreationTool } from "./geometry";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { ErrorToast } from "./ErrorToast";
 import { FrameCanvas } from "./FrameCanvas";
@@ -8,6 +8,7 @@ import { safe, useErrorStore } from "./safe";
 import { Toolbar } from "./Toolbar";
 import { useViewStore, type Tool } from "./viewStore";
 import { screenToWorld, wheelZoomFactor } from "./viewport";
+import { zoomByFactor, zoomToFit } from "./zoomActions";
 
 const TOOL_KEYS: Record<string, Tool> = {
   v: "select",
@@ -16,6 +17,7 @@ const TOOL_KEYS: Record<string, Tool> = {
   r: "rectangle",
   o: "ellipse",
   t: "text",
+  l: "line",
 };
 
 /** A drag shorter than this (screen px) with a creation tool counts as a click. */
@@ -75,20 +77,6 @@ export function CanvasHost() {
     return screenToWorld(store.getState().viewport, clientX - (r?.left ?? 0), clientY - (r?.top ?? 0));
   };
 
-  const zoomToFit = useCallback(async () => {
-    const r = ref.current?.getBoundingClientRect();
-    const v = await safe(commands.zoomToFit(r?.width ?? 1280, r?.height ?? 800));
-    if (v) store.getState().setViewport(v);
-  }, [store]);
-
-  const zoomButton = useCallback(
-    (factor: number) => {
-      const r = ref.current?.getBoundingClientRect();
-      store.getState().zoomAt((r?.width ?? 0) / 2, (r?.height ?? 0) / 2, factor);
-    },
-    [store],
-  );
-
   // Backend menu events: zoom actions need view state, failures go to the toast.
   useEffect(() => {
     const offs: Array<() => void> = [];
@@ -97,8 +85,8 @@ export function CanvasHost() {
       p.then((u) => (cancelled ? u() : offs.push(u))).catch(() => {});
     keep(
       events.menuAction.listen((e) => {
-        if (e.payload.action === "zoom-in") zoomButton(1.25);
-        else if (e.payload.action === "zoom-out") zoomButton(1 / 1.25);
+        if (e.payload.action === "zoom-in") zoomByFactor(1.25);
+        else if (e.payload.action === "zoom-out") zoomByFactor(1 / 1.25);
         else if (e.payload.action === "zoom-to-fit") void zoomToFit();
       }),
     );
@@ -107,7 +95,7 @@ export function CanvasHost() {
       cancelled = true;
       offs.forEach((u) => u());
     };
-  }, [zoomButton, zoomToFit]);
+  }, []);
 
   // Wheel must be non-passive to preventDefault.
   useEffect(() => {
@@ -154,6 +142,8 @@ export function CanvasHost() {
         }
         s.clearSelection();
         s.setTool("select");
+      } else if (!mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "l") {
+        s.setTool("arrow");
       } else if (!mod && !e.altKey && TOOL_KEYS[e.key.toLowerCase()]) {
         s.setTool(TOOL_KEYS[e.key.toLowerCase()]);
       }
@@ -167,7 +157,7 @@ export function CanvasHost() {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [store, zoomToFit]);
+  }, [store]);
 
   /** Opens a backend gesture. `prepare` runs first (for example a click selection). */
   const startGesture = (e: React.PointerEvent, prepare: () => Promise<GestureStart | null>) => {
@@ -244,7 +234,12 @@ export function CanvasHost() {
       d.y = e.clientY;
     } else if (d.kind === "create") {
       const w = toWorld(e.clientX, e.clientY);
-      s.setOverlay({ creation: normalizeRect(d.wx, d.wy, w.x, w.y) });
+      // Lines and arrows keep the drag direction (signed w and h) for the preview.
+      s.setOverlay({
+        creation: isLineTool(d.tool)
+          ? { x: d.wx, y: d.wy, w: w.x - d.wx, h: w.y - d.wy }
+          : normalizeRect(d.wx, d.wy, w.x, w.y),
+      });
     } else {
       const w = toWorld(e.clientX, e.clientY);
       const { dx, dy } = worldDelta(s.viewport, d.startX, d.startY, e.clientX, e.clientY);
@@ -276,7 +271,12 @@ export function CanvasHost() {
     } else if (d.kind === "create") {
       const w = toWorld(e.clientX, e.clientY);
       const click = Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < CLICK_SLOP;
-      const r = click ? { x: d.wx, y: d.wy, w: 0, h: 0 } : normalizeRect(d.wx, d.wy, w.x, w.y);
+      // Lines and arrows keep the drag direction as the signs of w and h.
+      const r = click
+        ? { x: d.wx, y: d.wy, w: 0, h: 0 }
+        : isLineTool(d.tool)
+          ? { x: d.wx, y: d.wy, w: w.x - d.wx, h: w.y - d.wy }
+          : normalizeRect(d.wx, d.wy, w.x, w.y);
       s.clearOverlay();
       if (e.type === "pointerup") {
         s.setTool("select");
@@ -311,9 +311,9 @@ export function CanvasHost() {
         className="absolute bottom-3 left-3 flex items-center gap-1 rounded bg-neutral-800 p-1 text-xs"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <button className="px-2" onClick={() => zoomButton(1 / 1.25)} aria-label="Zoom out">−</button>
+        <button className="px-2" onClick={() => zoomByFactor(1 / 1.25)} aria-label="Zoom out">−</button>
         <span className="w-14 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-        <button className="px-2" onClick={() => zoomButton(1.25)} aria-label="Zoom in">+</button>
+        <button className="px-2" onClick={() => zoomByFactor(1.25)} aria-label="Zoom in">+</button>
         <button className="px-2" onClick={() => void zoomToFit()}>Fit</button>
       </div>
     </div>

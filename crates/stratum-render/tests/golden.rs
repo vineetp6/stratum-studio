@@ -60,6 +60,9 @@ fn render(n: NodeData) -> Option<Frame> {
         Err(e) => panic!("{e}"),
     };
     let mut g = SceneGraph::new(NodeId(0));
+    // Goldens were recorded on a white canvas; the default page colour is E5E5E5.
+    let white = PageSettings { color: Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, ..PageSettings::default() };
+    g.apply(Op::SetProps { id: NodeId(0), props: PropPatch { page: Some(white), ..Default::default() } }).unwrap();
     add(&mut g, n);
     let vp = Viewport::default();
     let snap = RenderSnapshot::build(&g, &vp, Size::new(SIZE as f64, SIZE as f64));

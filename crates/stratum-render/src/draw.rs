@@ -2,7 +2,8 @@
 
 use stratum_core::scene::{NodeKind, Paint, Rgba};
 use stratum_core::viewport::Viewport;
-use vello::kurbo::{Affine, Ellipse, Line, Point, Rect, RoundedRect, Shape, Stroke};
+use stratum_core::shape::{line_endpoints, polygon_vertices};
+use vello::kurbo::{Affine, BezPath, Cap, Ellipse, Line, Point, Rect, RoundedRect, Shape, Stroke};
 use vello::peniko::{Brush, Color, Fill, ImageBrush, ImageQuality, ImageSampler};
 use vello::Scene;
 
@@ -109,6 +110,39 @@ fn draw_text(scene: &mut Scene, t: Affine, n: &RenderNode, fonts: &FontLibrary) 
         .draw(Fill::NonZero, layout.glyphs.into_iter());
 }
 
+/// Strokes a line or arrow. Fills do not apply. An arrow gets an open head at its end
+/// point, sized from the stroke width.
+fn draw_line(scene: &mut Scene, t: Affine, n: &RenderNode, zoom: f64, images: &ImageLoader) {
+    let b = n.bounds;
+    let (a, e) = line_endpoints(b.x, b.y, b.w, b.h, n.flip);
+    let mut path = BezPath::new();
+    path.move_to(a);
+    path.line_to(e);
+    if n.kind == NodeKind::Arrow {
+        let (dx, dy) = (e.0 - a.0, e.1 - a.1);
+        let len = dx.hypot(dy);
+        if len > 0.0 {
+            let width = n.strokes.iter().map(|s| s.width).filter(|w| w.is_finite()).fold(1.0, f64::max);
+            let head = (width * 4.0).max(10.0).min(len);
+            let (ux, uy) = (dx / len, dy / len);
+            let spread = std::f64::consts::FRAC_PI_6;
+            for sign in [-1.0, 1.0] {
+                let (s, c) = (sign * spread).sin_cos();
+                let (rx, ry) = (ux * c - uy * s, ux * s + uy * c);
+                path.move_to(e);
+                path.line_to((e.0 - rx * head, e.1 - ry * head));
+            }
+        }
+    }
+    for s in &n.strokes {
+        if s.width.is_finite() && s.width > 0.0 {
+            let r = resolve(&s.paint, n, zoom, images);
+            let style = Stroke::new(s.width).with_caps(Cap::Round);
+            scene.stroke(&style, t, &r.brush, r.transform, &path);
+        }
+    }
+}
+
 /// Appends every node of `snapshot` to `scene` (which should be empty).
 pub fn encode(
     scene: &mut Scene,
@@ -128,6 +162,10 @@ pub fn encode(
             draw_text(scene, t, n, fonts);
             continue;
         }
+        if matches!(n.kind, NodeKind::Line | NodeKind::Arrow) {
+            draw_line(scene, t, n, viewport.zoom, images);
+            continue;
+        }
         if b.w == 0.0 || b.h == 0.0 {
             continue;
         }
@@ -136,6 +174,19 @@ pub fn encode(
             NodeKind::Ellipse => {
                 let e = Ellipse::new(Point::new(b.x + b.w / 2.0, b.y + b.h / 2.0), (b.w / 2.0, b.h / 2.0), 0.0);
                 paint_shape(scene, t, n, viewport.zoom, images, &e);
+            }
+            NodeKind::Polygon | NodeKind::Star => {
+                let v = polygon_vertices(n.kind, b.x, b.y, b.w, b.h, n.point_count, n.inner_ratio);
+                let mut path = BezPath::new();
+                for (i, (px, py)) in v.iter().enumerate() {
+                    if i == 0 {
+                        path.move_to((*px, *py));
+                    } else {
+                        path.line_to((*px, *py));
+                    }
+                }
+                path.close_path();
+                paint_shape(scene, t, n, viewport.zoom, images, &path);
             }
             _ => {
                 let r = if n.corner_radius.is_finite() { n.corner_radius.clamp(0.0, b.w.min(b.h) / 2.0) } else { 0.0 };

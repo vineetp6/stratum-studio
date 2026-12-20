@@ -147,7 +147,7 @@ impl RenderBackend for VelloBackend {
                 &self.scene,
                 &self.target.view,
                 &RenderParams {
-                    base_color: self.base_color,
+                    base_color: snapshot.background.map_or(self.base_color, |[r, g, b]| Color::new([r as f32, g as f32, b as f32, 1.0])),
                     width: self.target.width,
                     height: self.target.height,
                     antialiasing_method: AaConfig::Area,

@@ -18,19 +18,21 @@ function NumberField({
   onCommit,
   min,
   max,
+  integer,
 }: {
   label: string;
   value: number | undefined;
   onCommit: (v: number) => void;
   min?: number;
   max?: number;
+  integer?: boolean;
 }) {
   const shown = value === undefined ? "" : fmt(value);
   const [text, setText] = useState(shown);
   useEffect(() => setText(shown), [shown]);
   const commit = () => {
     const v = Number(text);
-    if (text.trim() === "" || !Number.isFinite(v) || (min !== undefined && v < min) || (max !== undefined && v > max)) {
+    if (text.trim() === "" || !Number.isFinite(v) || (integer && !Number.isInteger(v)) || (min !== undefined && v < min) || (max !== undefined && v > max)) {
       setText(shown);
       return;
     }
@@ -182,6 +184,28 @@ export function Inspector() {
         {num("H", "h", 0)}
       </div>
       {num("Radius", "corner_radius", 0)}
+      {nodes.every((n) => n.kind === "polygon" || n.kind === "star") && (
+        <NumberField
+          label="Points"
+          value={common(nodes, (n) => n.point_count)}
+          min={3}
+          max={100}
+          integer
+          onCommit={(v) => patchAll({ point_count: v })}
+        />
+      )}
+      {nodes.every((n) => n.kind === "star") && (
+        <NumberField
+          label="Inner %"
+          value={(() => {
+            const r = common(nodes, (n) => n.inner_ratio);
+            return r === undefined ? undefined : r * 100;
+          })()}
+          min={5}
+          max={95}
+          onCommit={(v) => patchAll({ inner_ratio: v / 100 })}
+        />
+      )}
       <NumberField
         label="Opacity %"
         value={opacity === undefined ? undefined : opacity * 100}

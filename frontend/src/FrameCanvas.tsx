@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { commands, events } from "./bindings";
+import { useViewStore } from "./viewStore";
 
 export interface DecodedFrame {
   width: number;
@@ -40,6 +41,7 @@ export function FrameCanvas({ host }: { host: React.RefObject<HTMLElement | null
       raf = requestAnimationFrame(() => {
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
+          useViewStore.getState().setCanvasSize(r.width, r.height);
           void commands.setCanvasSize(r.width, r.height, window.devicePixelRatio || 1).catch(() => {});
         }
       });

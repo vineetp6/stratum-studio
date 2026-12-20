@@ -38,6 +38,10 @@ pub struct NodeProps {
     pub h: f64,
     pub opacity: f64,
     pub corner_radius: f64,
+    /// Polygon vertex count or star point count; 0 for other kinds.
+    pub point_count: u32,
+    /// Star inner radius divided by outer radius.
+    pub inner_ratio: f64,
     pub fills: Vec<PaintInfo>,
     pub strokes: Vec<StrokeInfo>,
 }
@@ -65,6 +69,10 @@ pub fn node_props(d: &NodeData) -> NodeProps {
             NodeKind::Rectangle => "rectangle",
             NodeKind::Ellipse => "ellipse",
             NodeKind::Text => "text",
+        NodeKind::Line => "line",
+        NodeKind::Arrow => "arrow",
+        NodeKind::Polygon => "polygon",
+        NodeKind::Star => "star",
         }
         .into(),
         x: d.x,
@@ -73,6 +81,8 @@ pub fn node_props(d: &NodeData) -> NodeProps {
         h: d.h,
         opacity: d.opacity,
         corner_radius: d.corner_radius,
+        point_count: d.point_count,
+        inner_ratio: d.inner_ratio,
         fills: d.fills.iter().map(paint_info).collect(),
         strokes: d.strokes.iter().map(|s| StrokeInfo { paint: paint_info(&s.paint), width: s.width }).collect(),
     }

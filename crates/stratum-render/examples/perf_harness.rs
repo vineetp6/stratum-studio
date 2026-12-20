@@ -57,6 +57,9 @@ fn snapshot(scene: &PagedScene, vp: &Viewport) -> (RenderSnapshot, usize) {
                 strokes: d.strokes.clone(),
                 corner_radius: d.corner_radius,
                 text: d.text.clone(),
+                point_count: d.point_count,
+                inner_ratio: d.inner_ratio,
+                flip: d.flip,
             }),
             None => {
                 missing += 1;
@@ -70,11 +73,14 @@ fn snapshot(scene: &PagedScene, vp: &Viewport) -> (RenderSnapshot, usize) {
                     strokes: Vec::new(),
                     corner_radius: 0.0,
                     text: None,
+                    point_count: 0,
+                    inner_ratio: 0.382,
+                    flip: false,
                 });
             }
         }
     }
-    (RenderSnapshot { nodes }, missing)
+    (RenderSnapshot { nodes, ..Default::default() }, missing)
 }
 
 fn viewport_at(world_x: f64, world_y: f64, zoom: f64) -> Viewport {

@@ -453,6 +453,7 @@ pub fn image_size(b: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{PageSettings, PropPatch};
 
     fn temp_dir(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("stratum-doc-{name}-{}-{}", std::process::id(), new_document_dir_name()));
@@ -556,4 +557,28 @@ mod tests {
         assert_eq!(s.graph.len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
-}
+
+    #[test]
+    fn page_settings_are_undoable_persisted_and_exported() {
+        let dir = temp_dir("page");
+        let mut s = Session::create(dir.join("doc"), |_| {}).unwrap();
+        let page = PageSettings { opacity: 0.3, show_in_exports: true, ..PageSettings::default() };
+        let root = s.graph.root();
+        s.apply(Op::SetProps { id: root, props: PropPatch { page: Some(page), ..Default::default() } }).unwrap();
+        assert_eq!(s.graph.page_settings(), page);
+        assert!(s.undo());
+        assert_eq!(s.graph.page_settings(), PageSettings::default());
+        assert!(s.redo());
+        assert_eq!(s.graph.page_settings(), page);
+
+        s.flush().unwrap();
+        let out = dir.join("page.stratum.json");
+        s.export_stratum(&out).unwrap();
+        drop(s);
+        let s = Session::open(dir.join("doc"), |_| {}).unwrap();
+        assert_eq!(s.graph.page_settings(), page);
+        assert_eq!(s.history.undo_entries().len(), 1);
+        let imported = Session::import_stratum(&out, dir.join("imp"), |_| {}).unwrap();
+        assert_eq!(imported.graph.page_settings(), page);
+        let _ = fs::remove_dir_all(&dir);
+    }}

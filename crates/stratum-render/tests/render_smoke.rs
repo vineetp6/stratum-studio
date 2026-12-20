@@ -5,6 +5,9 @@ use stratum_core::scene::*;
 use stratum_core::viewport::{Size, Viewport};
 use stratum_render::{RenderBackend, RenderError, RenderSnapshot, VelloBackend};
 
+/// Default page background E5E5E5.
+const BG: [u8; 4] = [229, 229, 229, 255];
+
 fn px(f: &stratum_render::Frame, x: u32, y: u32) -> [u8; 4] {
     let i = ((y * f.width + x) * 4) as usize;
     [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2], f.rgba[i + 3]]
@@ -67,14 +70,14 @@ fn draws_shapes_text_opacity_and_subpixel_edges() {
     let frame = backend.read_pixels().unwrap();
     assert_eq!((frame.width, frame.height), (100, 100));
 
-    assert_eq!(px(&frame, 5, 5), [255, 255, 255, 255], "background");
+    assert_eq!(px(&frame, 5, 5), BG, "background");
     assert_eq!(px(&frame, 20, 20), [255, 0, 0, 255], "rect interior");
     // Pixel column 10 is half covered by the rect edge at x = 10.5: blended, not red, not white.
     let edge = px(&frame, 10, 20);
-    assert!(edge[0] == 255 && edge[1] > 90 && edge[1] < 165, "sub-pixel edge was {edge:?}");
+    assert!(edge[0] > 229 && edge[1] > 90 && edge[1] < 165, "sub-pixel edge was {edge:?}");
     let ell = px(&frame, 70, 30);
-    assert!(ell[0] > 110 && ell[0] < 145 && ell[2] == 255, "half-opacity ellipse was {ell:?}");
-    assert_eq!(px(&frame, 11, 61), [255, 255, 255, 255], "rounded corner is empty");
+    assert!(ell[0] > 110 && ell[0] < 145 && ell[2] > 229, "half-opacity ellipse was {ell:?}");
+    assert_eq!(px(&frame, 11, 61), BG, "rounded corner is empty");
     assert_eq!(px(&frame, 25, 75), [0, 255, 0, 255], "frame interior");
     let dark = (50..95).flat_map(|x| (60..90).map(move |y| (x, y))).filter(|&(x, y)| px(&frame, x, y)[0] < 64).count();
     assert!(dark > 20, "expected text pixels, found {dark}");
@@ -133,4 +136,87 @@ fn image_fill_draws_placeholder_then_texture_and_reports_missing() {
         .iter()
         .any(|e| matches!(e, ImageEvent::Missing { hash, .. } if *hash == absent)));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn draws_line_arrow_polygon_and_star() {
+    let mut backend = match VelloBackend::new_headless(100, 100) {
+        Ok(b) => b,
+        Err(RenderError::NoAdapter { .. }) => {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let black = || Stroke { paint: solid(0.0, 0.0, 0.0), width: 4.0 };
+    let mut g = SceneGraph::new(NodeId(0));
+    // Horizontal line (zero height).
+    let mut a = NodeData::new(NodeId(1), NodeKind::Line, 5.0, 20.0, 40.0, 0.0);
+    a.strokes = vec![black()];
+    add(&mut g, a);
+    // Line from bottom-left to top-right.
+    let mut b = NodeData::new(NodeId(2), NodeKind::Line, 5.0, 40.0, 40.0, 40.0);
+    b.flip = true;
+    b.strokes = vec![black()];
+    add(&mut g, b);
+    // Arrow pointing right; its head sweeps back from (90, 10).
+    let mut c = NodeData::new(NodeId(3), NodeKind::Arrow, 50.0, 10.0, 40.0, 0.0);
+    c.strokes = vec![black()];
+    add(&mut g, c);
+    let mut d = NodeData::new(NodeId(4), NodeKind::Polygon, 50.0, 30.0, 40.0, 40.0);
+    d.fills = vec![solid(1.0, 0.0, 0.0)];
+    add(&mut g, d);
+    let mut e = NodeData::new(NodeId(5), NodeKind::Star, 5.0, 70.0, 28.0, 28.0);
+    e.fills = vec![solid(0.0, 1.0, 0.0)];
+    add(&mut g, e);
+
+    let vp = Viewport::default();
+    let snap = RenderSnapshot::build(&g, &vp, Size::new(100.0, 100.0));
+    assert_eq!(snap.nodes.len(), 5);
+    backend.draw(&snap, &vp).unwrap();
+    let f = backend.read_pixels().unwrap();
+
+    assert_eq!(px(&f, 25, 19), [0, 0, 0, 255], "horizontal line");
+    assert_eq!(px(&f, 25, 59), [0, 0, 0, 255], "flipped diagonal midpoint");
+    assert_eq!(px(&f, 10, 45), BG, "flipped line leaves the top-left corner empty");
+    assert_eq!(px(&f, 70, 9), [0, 0, 0, 255], "arrow shaft");
+    assert!(px(&f, 83, 14)[0] < 100, "arrow head");
+    assert_eq!(px(&f, 70, 50), [255, 0, 0, 255], "triangle interior");
+    assert_eq!(px(&f, 52, 32), BG, "triangle corner is empty");
+    assert_eq!(px(&f, 19, 84), [0, 255, 0, 255], "star interior");
+    assert_eq!(px(&f, 6, 71), BG, "star bounding-box corner is empty");
+}
+
+fn frame_with_page(page: PageSettings) -> Option<stratum_render::Frame> {
+    let mut backend = match VelloBackend::new_headless(16, 16) {
+        Ok(b) => b,
+        Err(RenderError::NoAdapter { .. }) => {
+            eprintln!("skipping: no GPU adapter");
+            return None;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let mut g = SceneGraph::new(NodeId(0));
+    g.apply(Op::SetProps { id: NodeId(0), props: PropPatch { page: Some(page), ..Default::default() } }).unwrap();
+    let vp = Viewport::default();
+    backend.draw(&RenderSnapshot::build(&g, &vp, Size::new(16.0, 16.0)), &vp).unwrap();
+    Some(backend.read_pixels().unwrap())
+}
+
+#[test]
+fn background_uses_page_colour_opacity_and_visibility() {
+    let red = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+    let page = PageSettings { color: red, ..PageSettings::default() };
+    if let Some(f) = frame_with_page(page) {
+        assert_eq!(px(&f, 8, 8), [255, 0, 0, 255], "page colour");
+    }
+    // 50% opacity composites over white.
+    if let Some(f) = frame_with_page(PageSettings { opacity: 0.5, ..page }) {
+        let p = px(&f, 8, 8);
+        assert!(p[0] == 255 && (126..=129).contains(&p[1]) && (126..=129).contains(&p[2]), "half opacity was {p:?}");
+    }
+    // A hidden page background falls back to the default colour.
+    if let Some(f) = frame_with_page(PageSettings { visible: false, ..page }) {
+        assert_eq!(px(&f, 8, 8), BG, "hidden background");
+    }
 }

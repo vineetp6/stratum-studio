@@ -6,6 +6,7 @@ pub mod events;
 pub mod inspector;
 pub mod layers;
 pub mod menu;
+pub mod page;
 pub mod render;
 
 use specta_typescript::Typescript;
@@ -43,6 +44,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             layers::select_at,
             inspector::get_node_props,
             inspector::selected_props,
+            page::get_page_settings,
+            page::set_page_settings,
         ])
         .events(collect_events![
             events::SceneChanged,

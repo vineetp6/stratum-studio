@@ -1,6 +1,6 @@
 import { CanvasHost } from "./CanvasHost";
 import { GpuBanner } from "./GpuBanner";
-import { Inspector } from "./Inspector";
+import { DesignPanel } from "./DesignPanel";
 import { LayersPanel } from "./LayersPanel";
 
 export default function App() {
@@ -17,9 +17,8 @@ export default function App() {
         <main className="flex-1">
           <CanvasHost />
         </main>
-        <aside className="w-72 border-l border-neutral-700 p-3 text-sm">
-          <div className="pb-2">Inspector</div>
-          <Inspector />
+        <aside className="w-72 border-l border-neutral-700 text-sm">
+          <DesignPanel />
         </aside>
       </div>
     </div>

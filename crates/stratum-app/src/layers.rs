@@ -39,6 +39,10 @@ fn kind_name(k: NodeKind) -> &'static str {
         NodeKind::Rectangle => "rectangle",
         NodeKind::Ellipse => "ellipse",
         NodeKind::Text => "text",
+        NodeKind::Line => "line",
+        NodeKind::Arrow => "arrow",
+        NodeKind::Polygon => "polygon",
+        NodeKind::Star => "star",
     }
 }
 

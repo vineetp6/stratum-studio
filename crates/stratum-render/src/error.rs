@@ -11,6 +11,8 @@ pub enum RenderError {
     Renderer(String),
     #[error("pixel readback failed: {0}")]
     Readback(String),
+    #[error("export failed: {0}")]
+    Export(String),
     #[error("render thread is not running")]
     ThreadGone,
 }

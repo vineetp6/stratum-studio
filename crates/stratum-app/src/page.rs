@@ -37,16 +37,21 @@ fn channel(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// #rrggbb for a colour (alpha ignored).
+pub(crate) fn color_hex(c: &Rgba) -> String {
+    format!("#{:02x}{:02x}{:02x}", channel(c.r), channel(c.g), channel(c.b))
+}
+
 pub fn page_info(p: &PageSettings) -> PageSettingsInfo {
     PageSettingsInfo {
-        color: format!("#{:02x}{:02x}{:02x}", channel(p.color.r), channel(p.color.g), channel(p.color.b)),
+        color: color_hex(&p.color),
         opacity: p.opacity,
         visible: p.visible,
         show_in_exports: p.show_in_exports,
     }
 }
 
-fn parse_color(s: &str) -> CommandResult<Rgba> {
+pub(crate) fn parse_color(s: &str) -> CommandResult<Rgba> {
     let h = s.strip_prefix('#').ok_or_else(|| failed(format!("invalid color `{s}`")))?;
     if !(h.len() == 6 || h.len() == 8) || !h.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(failed(format!("invalid color `{s}`")));

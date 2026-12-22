@@ -18,6 +18,10 @@ pub enum Action {
     Open,
     ImportStratum,
     ExportStratum,
+    ExportPng,
+    ExportJpeg,
+    ExportSvg,
+    ExportPdf,
     ImportImage,
     Undo,
     Redo,
@@ -33,6 +37,10 @@ const ITEMS: &[(&str, Action)] = &[
     ("file-open", Action::Open),
     ("file-import-stratum", Action::ImportStratum),
     ("file-export-stratum", Action::ExportStratum),
+    ("file-export-png", Action::ExportPng),
+    ("file-export-jpeg", Action::ExportJpeg),
+    ("file-export-svg", Action::ExportSvg),
+    ("file-export-pdf", Action::ExportPdf),
     ("file-import-image", Action::ImportImage),
     ("edit-undo", Action::Undo),
     ("edit-redo", Action::Redo),
@@ -70,12 +78,19 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             None => b.build(app),
         }
     };
+    let export = SubmenuBuilder::new(app, "Export")
+        .item(&item("file-export-png", "PNG...", Some("CmdOrCtrl+Shift+E"))?)
+        .item(&item("file-export-jpeg", "JPEG...", None)?)
+        .item(&item("file-export-svg", "SVG...", None)?)
+        .item(&item("file-export-pdf", "PDF...", None)?)
+        .item(&item("file-export-stratum", "Stratum (.stratum.json)...", None)?)
+        .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("file-new", "New", Some("CmdOrCtrl+N"))?)
         .item(&item("file-open", "Open...", Some("CmdOrCtrl+O"))?)
         .separator()
         .item(&item("file-import-stratum", "Import .stratum...", None)?)
-        .item(&item("file-export-stratum", "Export .stratum...", None)?)
+        .item(&export)
         .item(&item("file-import-image", "Import image...", None)?)
         .separator()
         .quit()
@@ -136,6 +151,31 @@ fn path_of(p: Option<FilePath>) -> CommandResult<Option<String>> {
     }
 }
 
+/// Dialog filter label and file extension for an image/vector export action.
+pub fn export_kind(a: Action) -> Option<(&'static str, &'static str)> {
+    match a {
+        Action::ExportPng => Some(("PNG", "png")),
+        Action::ExportJpeg => Some(("JPEG", "jpg")),
+        Action::ExportSvg => Some(("SVG", "svg")),
+        Action::ExportPdf => Some(("PDF", "pdf")),
+        _ => None,
+    }
+}
+
+/// The name of the first exported node, or "Untitled" for the whole page.
+fn suggested_name(state: &tauri::State<'_, AppState>, node_ids: Option<&[String]>) -> String {
+    let name = node_ids.and_then(|ids| ids.first()).and_then(|id| {
+        let id = commands::parse_id(id).ok()?;
+        let guard = commands::lock_session(state);
+        let name = guard.as_ref()?.graph.get(id)?.name.clone();
+        Some(name)
+    });
+    match name {
+        Some(n) if !n.trim().is_empty() => n,
+        _ => "Untitled".to_string(),
+    }
+}
+
 fn perform(app: &AppHandle, action: Action) -> CommandResult<()> {
     let state = app.state::<AppState>();
     let dialog = app.dialog().file();
@@ -159,6 +199,20 @@ fn perform(app: &AppHandle, action: Action) -> CommandResult<()> {
             match path_of(picked)? {
                 Some(p) => commands::export_stratum(state, p),
                 None => Ok(()),
+            }
+        }
+        Action::ExportPng | Action::ExportJpeg | Action::ExportSvg | Action::ExportPdf => {
+            let (label, ext) = export_kind(action).unwrap_or(("PNG", "png"));
+            let ids = crate::layers::get_selection(app.state::<AppState>());
+            let node_ids = if ids.is_empty() { None } else { Some(ids) };
+            let name = suggested_name(&state, node_ids.as_deref());
+            let picked = dialog.add_filter(label, &[ext]).set_file_name(format!("{name}.{ext}")).blocking_save_file();
+            let Some(path) = path_of(picked)? else { return Ok(()) };
+            match action {
+                Action::ExportPng => crate::export::export_image(app.clone(), state, path, "png".into(), 1.0, Some(90), node_ids),
+                Action::ExportJpeg => crate::export::export_image(app.clone(), state, path, "jpeg".into(), 1.0, Some(90), node_ids),
+                Action::ExportSvg => crate::export::export_svg_file(state, path, node_ids),
+                _ => crate::export::export_pdf_file(state, path, node_ids),
             }
         }
         Action::ImportImage => {
@@ -194,6 +248,13 @@ mod tests {
         assert_eq!(action_for("edit-redo"), Some(Action::Redo));
         assert_eq!(action_for("edit-duplicate"), Some(Action::Duplicate));
         assert_eq!(action_for("view-zoom-to-fit"), Some(Action::ZoomToFit));
+        assert_eq!(action_for("file-export-png"), Some(Action::ExportPng));
+        assert_eq!(action_for("file-export-jpeg"), Some(Action::ExportJpeg));
+        assert_eq!(action_for("file-export-svg"), Some(Action::ExportSvg));
+        assert_eq!(action_for("file-export-pdf"), Some(Action::ExportPdf));
+        assert_eq!(action_for("file-export-stratum"), Some(Action::ExportStratum));
+        assert_eq!(export_kind(Action::ExportJpeg), Some(("JPEG", "jpg")));
+        assert_eq!(export_kind(Action::Open), None);
         assert_eq!(action_for("nope"), None);
         let mut ids: Vec<_> = ITEMS.iter().map(|(i, _)| *i).collect();
         ids.sort();

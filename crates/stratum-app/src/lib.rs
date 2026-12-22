@@ -3,10 +3,13 @@
 pub mod commands;
 pub mod editing;
 pub mod events;
+pub mod export;
 pub mod inspector;
 pub mod layers;
 pub mod menu;
 pub mod page;
+pub mod player;
+pub mod prototype;
 pub mod render;
 pub mod text;
 
@@ -41,6 +44,11 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::set_canvas_size,
             commands::take_frame,
             commands::import_image,
+            export::export_image,
+            export::export_svg_file,
+            export::export_pdf_file,
+            export::pick_save_path,
+            export::pick_folder,
             layers::layer_tree,
             layers::get_selection,
             layers::set_selection,
@@ -49,6 +57,15 @@ pub fn builder() -> Builder<tauri::Wry> {
             inspector::selected_props,
             page::get_page_settings,
             page::set_page_settings,
+            prototype::get_interactions,
+            prototype::set_interactions,
+            prototype::get_prototype,
+            prototype::set_prototype,
+            prototype::prototype_overlay,
+            prototype::frame_at,
+            player::player_hotspots,
+            player::render_frame_png,
+            player::open_url,
             text::get_text_edit_info,
             text::set_editing_text,
         ])

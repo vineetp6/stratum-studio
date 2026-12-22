@@ -502,7 +502,10 @@ pub(crate) fn props_op_in(graph: &stratum_core::scene::SceneGraph, patches: &[Pr
             if graph.get(id).map(|n| n.kind) != Some(stratum_core::scene::NodeKind::Text) {
                 return Err(failed("`text` is only valid for text nodes"));
             }
-            ops.push(Op::Delete { id });
+            match stratum_core::scene::delete_with_cleanup(graph, &[id]) {
+                Op::Batch(b) => ops.extend(b),
+                other => ops.push(other),
+            }
             continue;
         }
         let rest = PropsPatch { node_id: p.node_id.clone(), json: v.to_string() };

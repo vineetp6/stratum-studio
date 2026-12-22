@@ -72,12 +72,19 @@ impl RenderSnapshot {
     /// nodes are still drawn: locking only affects editing.
     pub fn build(graph: &SceneGraph, viewport: &Viewport, screen: Size) -> Self {
         let rect = viewport_world_rect(viewport, screen);
-        let mut keyed: Vec<(Vec<usize>, NodeId)> = graph
-            .spatial_index()
-            .query_rect(rect)
-            .into_iter()
-            .map(|id| (paint_key(graph, id), id))
-            .collect();
+        let candidates = graph.spatial_index().query_rect(rect);
+        let nodes = Self::resolve_nodes(graph, candidates);
+        RenderSnapshot { nodes, background: Some(page_background(&graph.page_settings())) }
+    }
+
+    /// Builds a snapshot of exactly `ids` (no viewport culling), in draw order. Hidden
+    /// nodes and nodes under hidden ancestors are dropped. `background` is `None`.
+    pub fn build_for_nodes(graph: &SceneGraph, ids: impl IntoIterator<Item = NodeId>) -> Self {
+        RenderSnapshot { nodes: Self::resolve_nodes(graph, ids), background: None }
+    }
+
+    fn resolve_nodes(graph: &SceneGraph, ids: impl IntoIterator<Item = NodeId>) -> Vec<RenderNode> {
+        let mut keyed: Vec<(Vec<usize>, NodeId)> = ids.into_iter().map(|id| (paint_key(graph, id), id)).collect();
         keyed.sort_by(|a, b| a.0.cmp(&b.0));
 
         let mut nodes = Vec::with_capacity(keyed.len());
@@ -112,7 +119,7 @@ impl RenderSnapshot {
                 path: data.path.clone(),
             });
         }
-        RenderSnapshot { nodes, background: Some(page_background(&graph.page_settings())) }
+        nodes
     }
 }
 

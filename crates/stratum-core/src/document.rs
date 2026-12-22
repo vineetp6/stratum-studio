@@ -216,6 +216,15 @@ impl Session {
         Ok(new_ids)
     }
 
+    /// Deletes `ids` with their subtrees as one history entry, also removing interactions and
+    /// flows that point at them (see `scene::delete_with_cleanup`). No entry if nothing is deleted.
+    pub fn delete(&mut self, ids: &[NodeId]) -> Result<(), DocumentError> {
+        match crate::scene::delete_with_cleanup(&self.graph, ids) {
+            Op::Batch(ops) if ops.is_empty() => Ok(()),
+            op => self.apply(op),
+        }
+    }
+
     /// Opens a history gesture. Edits made through gesture handlers collapse to one entry.
     pub fn begin_gesture(&mut self) {
         self.history.begin_gesture();
@@ -672,4 +681,37 @@ mod tests {
         let imported = Session::import_stratum(&out, dir.join("imp"), |_| {}).unwrap();
         assert_eq!(imported.graph.page_settings(), page);
         let _ = fs::remove_dir_all(&dir);
-    }}
+    }
+
+    #[test]
+    fn delete_cleans_prototype_references_and_survives_undo_redo_and_reopen() {
+        use crate::scene::{Action, Flow, Interaction, PrototypeSettings, Transition, Trigger};
+        let dir = temp_dir("proto_delete");
+        let mut s = Session::create(dir.join("doc"), |_| {}).unwrap();
+        let root = s.graph.root();
+        let f1 = add(&mut s, NodeKind::Frame, root, 0.0);
+        let f2 = add(&mut s, NodeKind::Frame, root, 200.0);
+        let r = add(&mut s, NodeKind::Rectangle, f1, 1.0);
+        let it = Interaction { id: "a".into(), trigger: Trigger::OnClick, action: Action::Navigate { target: f2 }, transition: Transition::default() };
+        s.apply(Op::SetProps { id: r, props: PropPatch { interactions: Some(vec![it]), ..Default::default() } }).unwrap();
+        let proto = PrototypeSettings { flows: vec![Flow { id: "f".into(), name: "F".into(), start: f2 }], ..Default::default() };
+        s.apply(Op::SetProps { id: root, props: PropPatch { prototype: Some(proto), ..Default::default() } }).unwrap();
+        let before = s.graph.clone();
+
+        s.delete(&[f2]).unwrap();
+        assert!(s.graph.get(r).unwrap().interactions.is_empty());
+        assert!(s.graph.prototype_settings().flows.is_empty());
+        let after = s.graph.clone();
+        assert!(s.undo());
+        assert_eq!(s.graph, before);
+        assert!(s.redo());
+        assert_eq!(s.graph, after);
+        assert!(s.undo());
+
+        s.flush().unwrap();
+        drop(s);
+        let s = Session::open(dir.join("doc"), |_| {}).unwrap();
+        assert_eq!(s.graph, before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

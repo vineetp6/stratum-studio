@@ -930,6 +930,173 @@
         "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
         "timestamp": 1797796117987
       }
+    ],
+    "25.1 Render nodes to raster images": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954867876
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954914721
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797956144652
+      }
+    ],
+    "25.2 Write an SVG exporter": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954868122
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797956166577
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797958699651
+      }
+    ],
+    "25.3 Write a PDF exporter": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954868431
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797958718846
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797963219567
+      }
+    ],
+    "25.4 Add the export UI": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954868581
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797963241360
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797966292128
+      }
+    ],
+    "26.1 Add the prototype data model": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954868738
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797966327030
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797967329167
+      }
+    ],
+    "26.2 Switch the right panel between Design and Prototype tabs": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954868918
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797967351548
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797967864070
+      }
+    ],
+    "26.3 Draw and edit connections on the canvas in Prototype mode": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954869084
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797967890566
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797968897216
+      }
+    ],
+    "26.4 Add the prototype player": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954869259
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797968931618
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797969821933
+      }
+    ],
+    "27. Checkpoint: export and prototype": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797954869439
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797969838528
+      },
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797970238768
+      }
+    ],
+    "25. Export to image and vector formats": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797966292267
+      }
+    ],
+    "26. Design and Prototype tabs": [
+      {
+        "executionId": "f4cc1aea-2560-487f-8975-ed808ba0a40f",
+        "chatSessionId": "sess_22471469-033c-49fa-9995-4bf63ab30f7f",
+        "timestamp": 1797969822036
+      }
     ]
   }
 }

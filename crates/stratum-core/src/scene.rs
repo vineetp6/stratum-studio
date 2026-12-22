@@ -56,6 +56,233 @@ impl Default for PageSettings {
     }
 }
 
+/// Largest delay or transition duration, in milliseconds.
+pub const MAX_PROTOTYPE_MS: u32 = 60_000;
+
+/// What starts an interaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Trigger {
+    #[default]
+    OnClick,
+    OnHover,
+    WhilePressing,
+    AfterDelay { ms: u32 },
+}
+
+/// What an interaction does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Opens a frame. The target must be a frame other than the root.
+    Navigate { target: NodeId },
+    Back,
+    /// `http`, `https` or `mailto` only.
+    OpenUrl { url: String },
+    /// Scrolls to any existing node.
+    ScrollTo { target: NodeId },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TransitionKind {
+    #[default]
+    Instant,
+    Dissolve,
+    SlideIn { dir: Direction },
+    SlideOut { dir: Direction },
+    Push { dir: Direction },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Easing {
+    Linear,
+    EaseIn,
+    #[default]
+    EaseOut,
+    EaseInOut,
+}
+
+/// How the player moves to the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transition {
+    pub kind: TransitionKind,
+    pub duration_ms: u32,
+    pub easing: Easing,
+}
+
+impl Default for Transition {
+    /// Instant, 300 ms, ease out.
+    fn default() -> Self {
+        Transition { kind: TransitionKind::Instant, duration_ms: 300, easing: Easing::EaseOut }
+    }
+}
+
+/// A prototype interaction stored on a node (any node except the root).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interaction {
+    /// Unique among the interactions of one node.
+    pub id: String,
+    pub trigger: Trigger,
+    pub action: Action,
+    pub transition: Transition,
+}
+
+impl Action {
+    /// The node this action points at, if any.
+    pub fn target(&self) -> Option<NodeId> {
+        match self {
+            Action::Navigate { target } | Action::ScrollTo { target } => Some(*target),
+            Action::Back | Action::OpenUrl { .. } => None,
+        }
+    }
+}
+
+/// A named prototype entry point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flow {
+    /// Unique among the flows.
+    pub id: String,
+    pub name: String,
+    /// The frame the flow starts at.
+    pub start: NodeId,
+}
+
+/// A device preset for the prototype player.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Device {
+    pub preset: String,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Prototype settings. Stored on the scene root node and meaningful only there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrototypeSettings {
+    pub flows: Vec<Flow>,
+    pub device: Option<Device>,
+    /// Player background; the alpha channel is ignored.
+    pub background: Rgba,
+}
+
+impl Default for PrototypeSettings {
+    /// No flows, no device, #1e1e1e.
+    fn default() -> Self {
+        let c = 30.0 / 255.0;
+        PrototypeSettings { flows: Vec::new(), device: None, background: Rgba { r: c, g: c, b: c, a: 1.0 } }
+    }
+}
+
+macro_rules! name_enum {
+    ($t:ty { $($v:path => $s:literal),+ $(,)? }) => {
+        impl $t {
+            pub fn name(&self) -> &'static str {
+                match self { $($v => $s),+ }
+            }
+            pub fn from_name(s: &str) -> Option<Self> {
+                match s { $($s => Some($v)),+, _ => None }
+            }
+        }
+    };
+}
+
+name_enum!(Direction {
+    Direction::Left => "left", Direction::Right => "right", Direction::Up => "up", Direction::Down => "down",
+});
+name_enum!(Easing {
+    Easing::Linear => "linear", Easing::EaseIn => "easeIn", Easing::EaseOut => "easeOut",
+    Easing::EaseInOut => "easeInOut",
+});
+
+impl TransitionKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            TransitionKind::Instant => "instant",
+            TransitionKind::Dissolve => "dissolve",
+            TransitionKind::SlideIn { .. } => "slideIn",
+            TransitionKind::SlideOut { .. } => "slideOut",
+            TransitionKind::Push { .. } => "push",
+        }
+    }
+
+    pub fn direction(&self) -> Option<Direction> {
+        match self {
+            TransitionKind::SlideIn { dir } | TransitionKind::SlideOut { dir } | TransitionKind::Push { dir } => Some(*dir),
+            _ => None,
+        }
+    }
+
+    /// Builds a kind from its name; `dir` is required for the sliding kinds only.
+    pub fn from_name(s: &str, dir: Option<Direction>) -> Option<Self> {
+        Some(match (s, dir) {
+            ("instant", None) => TransitionKind::Instant,
+            ("dissolve", None) => TransitionKind::Dissolve,
+            ("slideIn", Some(dir)) => TransitionKind::SlideIn { dir },
+            ("slideOut", Some(dir)) => TransitionKind::SlideOut { dir },
+            ("push", Some(dir)) => TransitionKind::Push { dir },
+            _ => return None,
+        })
+    }
+}
+
+fn is_valid_url(url: &str) -> bool {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p) && lower.len() > p.len())
+}
+
+/// Checks a node's interactions without looking at the graph: unique non-empty ids, delays and
+/// durations within 0..=60000 ms, and http, https or mailto URLs.
+pub fn check_interactions_shape(list: &[Interaction]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for (i, it) in list.iter().enumerate() {
+        if it.id.is_empty() || !seen.insert(it.id.as_str()) {
+            return Err(format!("interactions[{i}]: id must be non-empty and unique"));
+        }
+        if let Trigger::AfterDelay { ms } = it.trigger {
+            if ms > MAX_PROTOTYPE_MS {
+                return Err(format!("interactions[{i}]: delay must be 0 to {MAX_PROTOTYPE_MS} ms"));
+            }
+        }
+        if it.transition.duration_ms > MAX_PROTOTYPE_MS {
+            return Err(format!("interactions[{i}]: duration must be 0 to {MAX_PROTOTYPE_MS} ms"));
+        }
+        if let Action::OpenUrl { url } = &it.action {
+            if !is_valid_url(url) {
+                return Err(format!("interactions[{i}]: URL must start with http://, https:// or mailto:"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks prototype settings without looking at the graph.
+pub fn check_prototype_shape(p: &PrototypeSettings) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for (i, f) in p.flows.iter().enumerate() {
+        if f.id.is_empty() || !seen.insert(f.id.as_str()) {
+            return Err(format!("flows[{i}]: id must be non-empty and unique"));
+        }
+    }
+    if let Some(d) = &p.device {
+        if !(d.w.is_finite() && d.h.is_finite() && d.w > 0.0 && d.h > 0.0) {
+            return Err("device: width and height must be positive numbers".into());
+        }
+    }
+    let c = p.background;
+    if ![c.r, c.g, c.b].iter().all(|v| (0.0..=1.0).contains(v)) {
+        return Err("background: channels must be between 0 and 1".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
     Solid(Rgba),
@@ -118,6 +345,10 @@ pub struct NodeData {
     pub path: Option<crate::vector::VectorPath>,
     /// Page settings; only the root node's value is used.
     pub page: PageSettings,
+    /// Prototype interactions; never on the root.
+    pub interactions: Vec<Interaction>,
+    /// Prototype settings; only the root node's value is used.
+    pub prototype: PrototypeSettings,
 }
 
 impl NodeData {
@@ -143,6 +374,8 @@ impl NodeData {
             flip: false,
             path: None,
             page: PageSettings::default(),
+            interactions: Vec::new(),
+            prototype: PrototypeSettings::default(),
         }
     }
 }
@@ -170,6 +403,10 @@ pub struct PropPatch {
     pub path: Option<crate::vector::VectorPath>,
     /// Root node only.
     pub page: Option<PageSettings>,
+    /// Replaces the node's interactions. Not allowed on the root.
+    pub interactions: Option<Vec<Interaction>>,
+    /// Root node only.
+    pub prototype: Option<PrototypeSettings>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -284,6 +521,63 @@ impl SceneGraph {
     /// Page settings stored on the root node.
     pub fn page_settings(&self) -> PageSettings {
         self.nodes[&self.root].data.page
+    }
+
+    /// Prototype settings stored on the root node.
+    pub fn prototype_settings(&self) -> &PrototypeSettings {
+        &self.nodes[&self.root].data.prototype
+    }
+
+    fn is_frame_target(&self, id: NodeId) -> bool {
+        id != self.root && self.get(id).is_some_and(|d| d.kind == NodeKind::Frame)
+    }
+
+    /// Checks `list` against this graph: shape rules, Navigate targets must be frames (not the
+    /// root) and ScrollTo targets must exist.
+    pub fn check_interactions(&self, list: &[Interaction]) -> Result<(), String> {
+        check_interactions_shape(list)?;
+        for (i, it) in list.iter().enumerate() {
+            match &it.action {
+                Action::Navigate { target } if !self.is_frame_target(*target) => {
+                    return Err(format!("interactions[{i}]: navigate target must be an existing frame"));
+                }
+                Action::ScrollTo { target } if *target == self.root || !self.contains(*target) => {
+                    return Err(format!("interactions[{i}]: scroll target must be an existing node"));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks `p` against this graph: shape rules and every flow must start at an existing frame.
+    pub fn check_prototype_settings(&self, p: &PrototypeSettings) -> Result<(), String> {
+        check_prototype_shape(p)?;
+        for (i, f) in p.flows.iter().enumerate() {
+            if !self.is_frame_target(f.start) {
+                return Err(format!("flows[{i}]: start must be an existing frame"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates every node's interactions and the root's prototype settings.
+    /// Returns the offending node and the reason.
+    pub fn check_prototype(&self) -> Result<(), (NodeId, String)> {
+        let mut stack = vec![self.root];
+        while let Some(id) = stack.pop() {
+            let e = &self.nodes[&id];
+            if id == self.root {
+                if !e.data.interactions.is_empty() {
+                    return Err((id, "the root cannot have interactions".into()));
+                }
+                self.check_prototype_settings(&e.data.prototype).map_err(|m| (id, m))?;
+            } else {
+                self.check_interactions(&e.data.interactions).map_err(|m| (id, m))?;
+            }
+            stack.extend_from_slice(&e.children);
+        }
+        Ok(())
     }
 
     pub fn len(&self) -> usize {
@@ -518,7 +812,11 @@ impl SceneGraph {
         if index > p.children.len() {
             return Err(OpError::IndexOutOfRange { index, len: p.children.len() });
         }
-        if node.text.is_some() != (node.kind == NodeKind::Text) || !path_is_valid(node.kind, node.path.as_ref()) {
+        if node.text.is_some() != (node.kind == NodeKind::Text)
+            || !path_is_valid(node.kind, node.path.as_ref())
+            || check_interactions_shape(&node.interactions).is_err()
+            || node.prototype != PrototypeSettings::default()
+        {
             return Err(OpError::InvalidProps(node.id));
         }
         let id = node.id;
@@ -565,7 +863,15 @@ impl SceneGraph {
         if !self.nodes.contains_key(&id) {
             return Err(OpError::NotFound(id));
         }
-        if p.page.is_some() && id != self.root {
+        if (p.page.is_some() || p.prototype.is_some()) && id != self.root {
+            return Err(OpError::InvalidProps(id));
+        }
+        if let Some(list) = &p.interactions {
+            if id == self.root || check_interactions_shape(list).is_err() {
+                return Err(OpError::InvalidProps(id));
+            }
+        }
+        if p.prototype.as_ref().is_some_and(|v| check_prototype_shape(v).is_err()) {
             return Err(OpError::InvalidProps(id));
         }
         let e = self.nodes.get_mut(&id).ok_or(OpError::NotFound(id))?;
@@ -597,12 +903,75 @@ impl SceneGraph {
         if let Some(v) = p.inner_ratio { inv.inner_ratio = Some(std::mem::replace(&mut d.inner_ratio, v)); }
         if let Some(v) = p.path { inv.path = d.path.replace(v); }
         if let Some(v) = p.page { inv.page = Some(std::mem::replace(&mut d.page, v)); }
+        if let Some(v) = p.interactions { inv.interactions = Some(std::mem::replace(&mut d.interactions, v)); }
+        if let Some(v) = p.prototype { inv.prototype = Some(std::mem::replace(&mut d.prototype, v)); }
         // A position change moves all descendants; a size change affects only this node.
         if inv.x.is_some() || inv.y.is_some() || inv.w.is_some() || inv.h.is_some() || (inv.strokes.is_some() && d.kind == NodeKind::Vector) {
             self.reindex_subtree(id);
         }
         Ok(Op::SetProps { id, props: inv })
     }
+}
+
+/// A batch that deletes `ids` with their subtrees and removes everything in the prototype that
+/// points at them: interactions targeting a deleted node and flows starting at one. The cleanup
+/// ops come first, so undoing the batch recreates the nodes and then restores the references.
+///
+/// The root, unknown ids and ids with a listed ancestor are skipped. The batch is empty when
+/// nothing is left to delete.
+pub fn delete_with_cleanup(graph: &SceneGraph, ids: &[NodeId]) -> Op {
+    let ids: Vec<NodeId> = ids.iter().copied().filter(|&i| i != graph.root()).collect();
+    let mut keep: Vec<NodeId> = Vec::new();
+    for &id in &ids {
+        if id == graph.root() || !graph.contains(id) || keep.contains(&id) {
+            continue;
+        }
+        let mut cur = graph.parent(id);
+        let mut covered = false;
+        while let Some(p) = cur {
+            if ids.contains(&p) {
+                covered = true;
+                break;
+            }
+            cur = graph.parent(p);
+        }
+        if !covered {
+            keep.push(id);
+        }
+    }
+    if keep.is_empty() {
+        return Op::Batch(Vec::new());
+    }
+
+    let mut doomed: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+    let mut stack = keep.clone();
+    while let Some(id) = stack.pop() {
+        doomed.insert(id);
+        stack.extend_from_slice(graph.children(id));
+    }
+
+    let mut ops = Vec::new();
+    let mut stack = vec![graph.root()];
+    while let Some(id) = stack.pop() {
+        if doomed.contains(&id) {
+            continue;
+        }
+        stack.extend_from_slice(graph.children(id));
+        let d = graph.get(id).expect("listed node exists");
+        if id == graph.root() {
+            if d.prototype.flows.iter().any(|f| doomed.contains(&f.start)) {
+                let mut p = d.prototype.clone();
+                p.flows.retain(|f| !doomed.contains(&f.start));
+                ops.push(Op::SetProps { id, props: PropPatch { prototype: Some(p), ..Default::default() } });
+            }
+        } else if d.interactions.iter().any(|i| i.action.target().is_some_and(|t| doomed.contains(&t))) {
+            let mut list = d.interactions.clone();
+            list.retain(|i| !i.action.target().is_some_and(|t| doomed.contains(&t)));
+            ops.push(Op::SetProps { id, props: PropPatch { interactions: Some(list), ..Default::default() } });
+        }
+    }
+    ops.extend(keep.into_iter().map(|id| Op::Delete { id }));
+    Op::Batch(ops)
 }
 
 /// Builds the ops that deep-copy `ids` (with their subtrees) under fresh ids from `new_id`.
@@ -640,6 +1009,8 @@ pub fn duplicate_ops(
 
     let mut ops = Vec::new();
     let mut new_tops = Vec::new();
+    // Original id -> copy id, to point copied interactions at the copies.
+    let mut remap: HashMap<NodeId, NodeId> = HashMap::new();
     // Copies already inserted under each parent; each shifts later siblings up by one.
     let mut inserted: HashMap<NodeId, usize> = HashMap::new();
     for (key, id) in tops {
@@ -658,9 +1029,22 @@ pub fn duplicate_ops(
                 new_tops.push(data.id);
             }
             let copy_id = data.id;
+            remap.insert(src, copy_id);
             ops.push(Op::Create { node: data, parent: new_parent, index: idx });
             for (i, c) in graph.children(src).iter().enumerate().rev() {
                 stack.push((*c, copy_id, i, false));
+            }
+        }
+    }
+    // Targets inside the copied subtrees move to the copies; all others stay as they are.
+    for op in &mut ops {
+        if let Op::Create { node, .. } = op {
+            for it in &mut node.interactions {
+                if let Action::Navigate { target } | Action::ScrollTo { target } = &mut it.action {
+                    if let Some(n) = remap.get(target) {
+                        *target = *n;
+                    }
+                }
             }
         }
     }
@@ -1018,5 +1402,141 @@ mod tests {
         let mut no_path = vector(3, false, false);
         no_path.path = None;
         assert_eq!(g.apply(Op::Create { node: no_path, parent: NodeId(0), index: 2 }), Err(OpError::InvalidProps(NodeId(3))));
+    }
+
+    fn nav(id: &str, target: u128) -> Interaction {
+        Interaction {
+            id: id.into(),
+            trigger: Trigger::OnClick,
+            action: Action::Navigate { target: NodeId(target) },
+            transition: Transition::default(),
+        }
+    }
+
+    fn set_interactions(g: &mut SceneGraph, id: u128, list: Vec<Interaction>) -> Result<Op, OpError> {
+        g.apply(Op::SetProps { id: NodeId(id), props: PropPatch { interactions: Some(list), ..Default::default() } })
+    }
+
+    /// Frames 1 and 2, rectangle 3 inside frame 1.
+    fn proto_graph() -> SceneGraph {
+        let mut g = SceneGraph::new(NodeId(0));
+        create(&mut g, 1, NodeKind::Frame, 0, 0).unwrap();
+        create(&mut g, 2, NodeKind::Frame, 0, 1).unwrap();
+        create(&mut g, 3, NodeKind::Rectangle, 1, 0).unwrap();
+        g
+    }
+
+    #[test]
+    fn interaction_edit_undoes() {
+        let mut g = proto_graph();
+        let before = g.clone();
+        let inv = set_interactions(&mut g, 3, vec![nav("a", 2)]).unwrap();
+        assert_eq!(g.get(NodeId(3)).unwrap().interactions.len(), 1);
+        g.check_prototype().unwrap();
+        g.apply(inv).unwrap();
+        assert_eq!(g, before);
+        let proto = PrototypeSettings { flows: vec![Flow { id: "f".into(), name: "Main".into(), start: NodeId(1) }], ..Default::default() };
+        let inv = g.apply(Op::SetProps { id: NodeId(0), props: PropPatch { prototype: Some(proto), ..Default::default() } }).unwrap();
+        g.apply(inv).unwrap();
+        assert_eq!(g, before);
+    }
+
+    #[test]
+    fn invalid_interactions_and_placement_are_rejected() {
+        let mut g = proto_graph();
+        let bad_url = |u: &str| Interaction { action: Action::OpenUrl { url: u.into() }, ..nav("u", 1) };
+        for list in [
+            vec![nav("a", 2), nav("a", 1)],
+            vec![nav("", 2)],
+            vec![bad_url("javascript:alert(1)")],
+            vec![bad_url("https://")],
+            vec![Interaction { trigger: Trigger::AfterDelay { ms: 60_001 }, ..nav("a", 2) }],
+            vec![Interaction { transition: Transition { duration_ms: 60_001, ..Default::default() }, ..nav("a", 2) }],
+        ] {
+            assert_eq!(set_interactions(&mut g, 3, list), Err(OpError::InvalidProps(NodeId(3))));
+        }
+        for url in ["http://x.y", "HTTPS://x.y/a", "mailto:a@b.c"] {
+            set_interactions(&mut g, 3, vec![bad_url(url)]).unwrap();
+        }
+        assert_eq!(set_interactions(&mut g, 0, vec![nav("a", 2)]), Err(OpError::InvalidProps(NodeId(0))));
+        let proto = PrototypeSettings::default();
+        assert_eq!(
+            g.apply(Op::SetProps { id: NodeId(1), props: PropPatch { prototype: Some(proto), ..Default::default() } }),
+            Err(OpError::InvalidProps(NodeId(1)))
+        );
+    }
+
+    #[test]
+    fn targets_and_flow_starts_are_validated_against_the_graph() {
+        let mut g = proto_graph();
+        let flow = |start: u128| PrototypeSettings { flows: vec![Flow { id: "f".into(), name: "F".into(), start: NodeId(start) }], ..Default::default() };
+        assert!(g.check_prototype_settings(&flow(1)).is_ok());
+        assert!(g.check_prototype_settings(&flow(3)).is_err(), "not a frame");
+        assert!(g.check_prototype_settings(&flow(99)).is_err(), "missing");
+        assert!(g.check_prototype_settings(&flow(0)).is_err(), "root");
+        assert!(g.check_interactions(&[nav("a", 2)]).is_ok());
+        assert!(g.check_interactions(&[nav("a", 3)]).is_err());
+        assert!(g.check_interactions(&[nav("a", 99)]).is_err());
+        let scroll = |t: u128| Interaction { action: Action::ScrollTo { target: NodeId(t) }, ..nav("s", 1) };
+        assert!(g.check_interactions(&[scroll(3)]).is_ok());
+        assert!(g.check_interactions(&[scroll(99)]).is_err());
+        // A dangling reference is reported by the whole-graph check.
+        set_interactions(&mut g, 3, vec![nav("a", 99)]).unwrap();
+        assert_eq!(g.check_prototype().unwrap_err().0, NodeId(3));
+    }
+
+    #[test]
+    fn delete_cleans_up_references_and_undo_restores_them() {
+        let mut g = proto_graph();
+        set_interactions(&mut g, 3, vec![nav("a", 2), nav("b", 1)]).unwrap();
+        let proto = PrototypeSettings {
+            flows: vec![
+                Flow { id: "f1".into(), name: "One".into(), start: NodeId(1) },
+                Flow { id: "f2".into(), name: "Two".into(), start: NodeId(2) },
+            ],
+            ..Default::default()
+        };
+        g.apply(Op::SetProps { id: NodeId(0), props: PropPatch { prototype: Some(proto), ..Default::default() } }).unwrap();
+        let before = g.clone();
+
+        let op = delete_with_cleanup(&g, &[NodeId(2)]);
+        let inv = g.apply(op).unwrap();
+        assert!(!g.contains(NodeId(2)));
+        assert_eq!(g.get(NodeId(3)).unwrap().interactions, vec![nav("b", 1)]);
+        assert_eq!(g.prototype_settings().flows.len(), 1);
+        g.check_prototype().unwrap();
+        g.apply(inv).unwrap();
+        assert_eq!(g, before);
+
+        // Deleting the subtree that owns the interaction needs no cleanup of its own, and
+        // listing a node together with its ancestor is fine.
+        let op = delete_with_cleanup(&g, &[NodeId(1), NodeId(3), NodeId(0)]);
+        let inv = g.apply(op).unwrap();
+        g.check_prototype().unwrap();
+        assert_eq!(g.prototype_settings().flows.len(), 1);
+        g.apply(inv).unwrap();
+        assert_eq!(g, before);
+        assert_eq!(delete_with_cleanup(&g, &[NodeId(0), NodeId(77)]), Op::Batch(vec![]));
+    }
+
+    #[test]
+    fn duplicate_remaps_targets_inside_the_copied_subtree() {
+        let mut g = proto_graph();
+        create(&mut g, 4, NodeKind::Frame, 1, 1).unwrap();
+        set_interactions(&mut g, 3, vec![nav("in", 4), nav("out", 2)]).unwrap();
+        let mut next = 100;
+        let (ops, tops) = duplicate_ops(&g, &[NodeId(1)], (0.0, 0.0), || {
+            next += 1;
+            NodeId(next)
+        });
+        g.apply(Op::Batch(ops)).unwrap();
+        assert_eq!(tops.len(), 1);
+        let copy_rect = g.children(tops[0])[0];
+        let copy_frame = g.children(tops[0])[1];
+        let list = &g.get(copy_rect).unwrap().interactions;
+        assert_eq!(list[0].action, Action::Navigate { target: copy_frame });
+        assert_eq!(list[1].action, Action::Navigate { target: NodeId(2) });
+        g.check_prototype().unwrap();
+        assert_eq!(g.get(NodeId(3)).unwrap().interactions[0].action, Action::Navigate { target: NodeId(4) });
     }
 }

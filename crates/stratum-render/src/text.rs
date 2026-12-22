@@ -14,7 +14,7 @@ use vello::peniko::{Blob, FontData};
 use vello::Glyph;
 
 /// Bundled default font (Noto Sans, SIL OFL 1.1; see `assets/README.md`).
-const DEFAULT_FONT: &[u8] = include_bytes!("../assets/NotoSans-Variable.ttf");
+pub(crate) const DEFAULT_FONT: &[u8] = include_bytes!("../assets/NotoSans-Variable.ttf");
 
 /// A font file kept both as raw bytes (for metrics) and as a vello handle.
 #[derive(Clone)]
@@ -41,6 +41,8 @@ pub struct TextLayout {
 struct Line {
     glyphs: Vec<(u32, f32)>,
     width: f32,
+    /// The line's characters (trailing spaces of a wrapped line removed).
+    text: String,
 }
 
 struct Lines {
@@ -116,6 +118,7 @@ impl FontLibrary {
                     (ch == ' ', gid.to_u32(), gm.advance_width(gid).unwrap_or(0.0) + spacing)
                 })
                 .collect();
+            let para_chars: Vec<char> = para.chars().collect();
             let mut start = 0;
             loop {
                 let mut pen = 0.0f32;
@@ -155,7 +158,8 @@ impl FontLibrary {
                 };
                 let sum: f32 = line[..counted].iter().map(|c| c.2).sum();
                 let width = if counted == 0 { 0.0 } else { (sum - spacing).max(0.0) };
-                lines.push(Line { glyphs, width });
+                let text: String = para_chars[start..start + counted].iter().collect();
+                lines.push(Line { glyphs, width, text });
                 if end >= chars.len() {
                     break;
                 }
@@ -172,6 +176,16 @@ impl FontLibrary {
         let Some(l) = self.lines(props, wrap) else { return (0.0, 0.0) };
         let w = l.lines.iter().map(|l| l.width).fold(0.0f32, f32::max);
         (f64::from(w), f64::from(l.line_height) * l.lines.len() as f64)
+    }
+
+    /// Wrapped lines of `props` in a box of width `box_w` as `(text, baseline y)`, the baseline
+    /// measured from the node's top edge. Uses the same breaking and line-height logic as
+    /// [`FontLibrary::layout`], so vector exports match the renderer. Empty lines are kept.
+    pub fn text_lines(&self, props: &TextProps, box_w: f64) -> Vec<(String, f32)> {
+        let wrap = (!props.auto_width).then_some(box_w);
+        let Some(l) = self.lines(props, wrap) else { return Vec::new() };
+        let (lh, base) = (l.line_height, l.baseline);
+        l.lines.into_iter().enumerate().map(|(row, line)| (line.text, row as f32 * lh + base)).collect()
     }
 
     /// Lays out `props` inside a box of width `box_w`. Fixed-width text wraps at `box_w`;

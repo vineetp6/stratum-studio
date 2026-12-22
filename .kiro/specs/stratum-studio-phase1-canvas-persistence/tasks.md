@@ -267,6 +267,46 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
 - [x] 24. Checkpoint: text, pen, pencil and duplicate
   - Ensure all tests pass, ask the user if questions arise.
 
+- [x] 25. Export to image and vector formats
+  - [x] 25.1 Render nodes to raster images
+    - Render a node subtree (or the whole page) offscreen at a chosen scale (0.5x, 1x, 2x, 3x, 4x) and encode PNG (with transparency) and JPEG (with quality, flattened on the page colour)
+    - Use the page background only when "Show in exports" is set; otherwise PNG is transparent
+    - _Requirements: 2.1, 2.2_
+  - [x] 25.2 Write an SVG exporter
+    - Convert frames, rectangles (corner radius), ellipses, lines, arrows, polygons, stars, vectors, text and images to SVG elements with fills, strokes and opacity; frames become groups with clip paths; images are embedded as data URIs
+    - Output must open in Figma, Illustrator and Inkscape
+    - _Requirements: 2.1, 12.1_
+  - [x] 25.3 Write a PDF exporter
+    - One page per exported frame, vector shapes and embedded text glyphs, using a Rust PDF library
+    - _Requirements: 2.1_
+  - [x] 25.4 Add the export UI
+    - File > Export submenu: PNG, JPEG, SVG, PDF and the existing .stratum (JSON)
+    - An Export section in the Design panel for the selection (format, scale, Export button), exporting the whole page when nothing is selected; native save dialog, or a folder picker when several frames are exported
+    - _Requirements: 14.1_
+
+- [x] 26. Design and Prototype tabs
+  - [x] 26.1 Add the prototype data model
+    - Interactions on nodes: trigger (on click, on hover, while pressing, after delay), action (navigate to frame, back, open URL, scroll to), and transition (instant, dissolve, slide in/out with direction, push) with duration and easing
+    - Flows on the page: name and starting frame
+    - Serializer, SQLite store and undo support; deleting a frame removes interactions that target it
+    - _Requirements: 4.4, 10.4, 11.1, 12.1, 12.7_
+  - [x] 26.2 Switch the right panel between Design and Prototype tabs
+    - Tabs in the panel header like Figma; Shift+E toggles; the tab is kept in view state
+    - Prototype tab with a selection shows its interactions (add, edit, remove); with nothing selected shows the flow list (add, rename, set starting frame, delete) and device/background settings
+    - _Requirements: 5.8_
+  - [x] 26.3 Draw and edit connections on the canvas in Prototype mode
+    - Selecting a node shows a connection handle; dragging it onto a frame creates a click-to-navigate interaction
+    - Draw existing connections as arrows from node to target frame and flow-start markers on starting frames; clicking an arrow selects the interaction
+    - Design-only editing (resize handles, creation tools) is hidden while in Prototype mode
+    - _Requirements: 5.1, 11.1_
+  - [x] 26.4 Add the prototype player
+    - A Present button (play icon) in the panel header with a flow dropdown, opening the starting frame in a player window or full-screen view
+    - Run interactions with the chosen transitions; support back navigation, a restart key (R) and Escape to exit
+    - _Requirements: 2.1_
+
+- [x] 27. Checkpoint: export and prototype
+  - Ensure all tests pass, ask the user if questions arise.
+
 ## Task Dependency Graph
 
 ```json
@@ -299,7 +339,16 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
     { "id": 24, "tasks": ["22.5"] },
     { "id": 25, "tasks": ["23.1"] },
     { "id": 26, "tasks": ["23.2", "23.3"] },
-    { "id": 27, "tasks": ["24"] }
+    { "id": 27, "tasks": ["24"] },
+    { "id": 28, "tasks": ["25.1"] },
+    { "id": 29, "tasks": ["25.2"] },
+    { "id": 30, "tasks": ["25.3"] },
+    { "id": 31, "tasks": ["25.4"] },
+    { "id": 32, "tasks": ["26.1"] },
+    { "id": 33, "tasks": ["26.2"] },
+    { "id": 34, "tasks": ["26.3"] },
+    { "id": 35, "tasks": ["26.4"] },
+    { "id": 36, "tasks": ["27"] }
   ]
 }
 ```

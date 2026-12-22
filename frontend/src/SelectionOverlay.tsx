@@ -13,6 +13,7 @@ export function SelectionOverlay({ onHandleDown }: { onHandleDown: (h: ResizeHan
   const marquee = useViewStore((s) => s.marquee);
   const creation = useViewStore((s) => s.creation);
   const tool = useViewStore((s) => s.tool);
+  const prototypeMode = useViewStore((s) => s.panelTab === "prototype");
   const [bounds, setBounds] = useState<NodeBounds[]>([]);
 
   // Refresh bounds when the selection or the scene changes.
@@ -40,7 +41,7 @@ export function SelectionOverlay({ onHandleDown }: { onHandleDown: (h: ResizeHan
   const box = visible.length > 0 ? unionBounds(visible) : null;
   const screen = box ? worldToScreenRect(viewport, box) : null;
   // Handles resize one node, so show them for a single unlocked selection.
-  const showHandles = visible.length === 1 && !visible[0].locked;
+  const showHandles = !prototypeMode && visible.length === 1 && !visible[0].locked;
   const line = "absolute bg-fuchsia-500";
 
   return (

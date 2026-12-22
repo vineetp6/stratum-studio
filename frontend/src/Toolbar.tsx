@@ -267,6 +267,7 @@ export function Toolbar() {
   const lastPenTool = useViewStore((s) => s.lastPenTool);
   const mode = useViewStore((s) => s.mode);
   const tool = useViewStore((s) => s.tool);
+  const prototypeMode = useViewStore((s) => s.panelTab === "prototype");
   const moveCurrent: Tool = tool === "pan" ? "pan" : "select";
   return (
     <div
@@ -275,7 +276,12 @@ export function Toolbar() {
       className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-neutral-800 p-1.5 text-xs text-neutral-100 shadow-lg ring-1 ring-black/40"
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {mode === "design" ? (
+      {prototypeMode ? (
+        <>
+          <ToolButton tool="select" />
+          <ToolButton tool="pan" />
+        </>
+      ) : mode === "design" ? (
         <>
           <Group name="Move" items={MOVE_ITEMS} current={moveCurrent} />
           <ToolButton tool="frame" />
@@ -291,8 +297,12 @@ export function Toolbar() {
           <WidthPicker />
         </>
       )}
-      <div role="separator" aria-orientation="vertical" className="mx-1 h-5 w-px bg-neutral-600" />
-      <ModeToggle />
+      {!prototypeMode && (
+        <>
+          <div role="separator" aria-orientation="vertical" className="mx-1 h-5 w-px bg-neutral-600" />
+          <ModeToggle />
+        </>
+      )}
     </div>
   );
 }

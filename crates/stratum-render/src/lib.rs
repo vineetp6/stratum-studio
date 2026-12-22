@@ -7,9 +7,12 @@
 pub mod backend;
 pub mod draw;
 pub mod error;
+pub mod export;
 pub mod gpu;
 pub mod images;
+pub mod pdf;
 pub mod snapshot;
+pub mod svg;
 pub mod text;
 pub mod thread;
 

@@ -19,6 +19,7 @@ vi.mock("./bindings", () => ({
     updateGesture: m.updateGesture,
     endGesture: m.endGesture,
     selectionBounds: m.selectionBounds,
+    prototypeOverlay: vi.fn().mockResolvedValue({ status: "ok", data: { nodes: [], flows: [] } }),
     setViewport: vi.fn().mockResolvedValue({ status: "ok", data: null }),
     setCanvasSize: vi.fn().mockResolvedValue({ status: "ok", data: null }),
     takeFrame: vi.fn().mockResolvedValue({ status: "ok", data: null }),
@@ -74,5 +75,21 @@ describe("CanvasHost duplicate", () => {
     await waitFor(() => expect(host().style.cursor).toBe("copy"));
     fireEvent.keyUp(window, { key: "Alt" });
     await waitFor(() => expect(host().style.cursor).toBe("default"));
+  });
+});
+
+describe("CanvasHost panel tab shortcut", () => {
+  it("Shift+E toggles the panel tab and is ignored in inputs", () => {
+    useViewStore.setState({ panelTab: "design" });
+    render(<CanvasHost />);
+    fireEvent.keyDown(window, { key: "E", shiftKey: true });
+    expect(useViewStore.getState().panelTab).toBe("prototype");
+    fireEvent.keyDown(window, { key: "E", shiftKey: true });
+    expect(useViewStore.getState().panelTab).toBe("design");
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: "E", shiftKey: true });
+    expect(useViewStore.getState().panelTab).toBe("design");
+    input.remove();
   });
 });

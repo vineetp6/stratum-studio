@@ -24,7 +24,8 @@ use serde_json::{json, Map, Value};
 use crate::history::{History, HistoryEntry};
 use crate::vector::{PathCmd, VectorPath};
 use crate::scene::{
-    NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
+    Action, Device, Direction, Easing, Flow, Interaction, NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch,
+    PrototypeSettings, Rgba, SceneGraph, Stroke, TextAlign, TextProps, Transition, TransitionKind, Trigger,
 };
 
 /// Highest schema version this build can read and write.
@@ -317,6 +318,108 @@ fn page_from_json(v: &Value) -> PageSettings {
     }
 }
 
+fn interaction_to_json(i: &Interaction) -> Value {
+    let action = match &i.action {
+        Action::Navigate { target } => json!({"t": "navigate", "target": id_to_hex(*target)}),
+        Action::Back => json!({"t": "back"}),
+        Action::OpenUrl { url } => json!({"t": "open_url", "url": url}),
+        Action::ScrollTo { target } => json!({"t": "scroll_to", "target": id_to_hex(*target)}),
+    };
+    let trigger = match i.trigger {
+        Trigger::OnClick => json!({"t": "on_click"}),
+        Trigger::OnHover => json!({"t": "on_hover"}),
+        Trigger::WhilePressing => json!({"t": "while_pressing"}),
+        Trigger::AfterDelay { ms } => json!({"t": "after_delay", "ms": ms}),
+    };
+    let tr = &i.transition;
+    json!({
+        "id": i.id, "action": action, "trigger": trigger,
+        "transition": {
+            "kind": tr.kind.name(), "dir": tr.kind.direction().map(|d| d.name()),
+            "duration_ms": tr.duration_ms, "easing": tr.easing.name(),
+        },
+    })
+}
+
+fn ms_of(v: &Value, key: &str) -> Result<u32, StoreError> {
+    v.get(key)
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| StoreError::Corrupt(format!("missing milliseconds {key:?}")))
+}
+
+fn interaction_from_json(v: &Value) -> Result<Interaction, StoreError> {
+    let target = |a: &Value| id_from_value(a.get("target").unwrap_or(&Value::Null));
+    let a = v.get("action").ok_or_else(|| StoreError::Corrupt("interaction without action".into()))?;
+    let action = match str_of(a, "t")? {
+        "navigate" => Action::Navigate { target: target(a)? },
+        "scroll_to" => Action::ScrollTo { target: target(a)? },
+        "back" => Action::Back,
+        "open_url" => Action::OpenUrl { url: str_of(a, "url")?.to_string() },
+        other => return corrupt(format!("unknown action {other:?}")),
+    };
+    let trigger = match v.get("trigger") {
+        None => Trigger::default(),
+        Some(t) => match str_of(t, "t")? {
+            "on_click" => Trigger::OnClick,
+            "on_hover" => Trigger::OnHover,
+            "while_pressing" => Trigger::WhilePressing,
+            "after_delay" => Trigger::AfterDelay { ms: ms_of(t, "ms")? },
+            other => return corrupt(format!("unknown trigger {other:?}")),
+        },
+    };
+    let transition = match v.get("transition") {
+        None => Transition::default(),
+        Some(t) => {
+            let dir = match t.get("dir").and_then(Value::as_str) {
+                Some(d) => Some(Direction::from_name(d).ok_or_else(|| StoreError::Corrupt(format!("unknown direction {d:?}")))?),
+                None => None,
+            };
+            let kind = str_of(t, "kind")?;
+            let easing = str_of(t, "easing")?;
+            Transition {
+                kind: TransitionKind::from_name(kind, dir).ok_or_else(|| StoreError::Corrupt(format!("bad transition {kind:?}")))?,
+                duration_ms: ms_of(t, "duration_ms")?,
+                easing: Easing::from_name(easing).ok_or_else(|| StoreError::Corrupt(format!("unknown easing {easing:?}")))?,
+            }
+        }
+    };
+    Ok(Interaction { id: str_of(v, "id")?.to_string(), trigger, action, transition })
+}
+
+fn prototype_to_json(p: &PrototypeSettings) -> Value {
+    json!({
+        "flows": p.flows.iter().map(|f| json!({"id": f.id, "name": f.name, "start": id_to_hex(f.start)})).collect::<Vec<_>>(),
+        "device": p.device.as_ref().map(|d| json!({"preset": d.preset, "w": d.w, "h": d.h})),
+        "r": p.background.r, "g": p.background.g, "b": p.background.b,
+    })
+}
+
+/// Missing fields fall back to the defaults.
+fn prototype_from_json(v: &Value) -> Result<PrototypeSettings, StoreError> {
+    let def = PrototypeSettings::default();
+    let f = |k: &str, d: f64| v.get(k).and_then(Value::as_f64).unwrap_or(d);
+    let flows = match v.get("flows") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(_) => vec_from_json(v, "flows", |f| {
+            Ok(Flow {
+                id: str_of(f, "id")?.to_string(),
+                name: str_of(f, "name")?.to_string(),
+                start: id_from_value(f.get("start").unwrap_or(&Value::Null))?,
+            })
+        })?,
+    };
+    let device = match v.get("device") {
+        None | Some(Value::Null) => None,
+        Some(d) => Some(Device { preset: str_of(d, "preset")?.to_string(), w: f64_of(d, "w")?, h: f64_of(d, "h")? }),
+    };
+    Ok(PrototypeSettings {
+        flows,
+        device,
+        background: Rgba { r: f("r", def.background.r), g: f("g", def.background.g), b: f("b", def.background.b), a: 1.0 },
+    })
+}
+
 fn pt_json(p: (f64, f64)) -> Value {
     json!([p.0, p.1])
 }
@@ -391,6 +494,12 @@ fn props_to_json(d: &NodeData) -> Value {
     if d.page != PageSettings::default() {
         v["page"] = page_to_json(&d.page);
     }
+    if !d.interactions.is_empty() {
+        v["interactions"] = d.interactions.iter().map(interaction_to_json).collect();
+    }
+    if d.prototype != PrototypeSettings::default() {
+        v["prototype"] = prototype_to_json(&d.prototype);
+    }
     v
 }
 
@@ -432,6 +541,12 @@ fn node_from_parts(
             Some(p) => Some(path_from_json(p)?),
         },
         page: props.get("page").map(page_from_json).unwrap_or_default(),
+        // Absent in stores written before prototyping existed.
+        interactions: match props.get("interactions") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(_) => vec_from_json(props, "interactions", interaction_from_json)?,
+        },
+        prototype: props.get("prototype").map(prototype_from_json).transpose()?.unwrap_or_default(),
     })
 }
 
@@ -474,6 +589,10 @@ fn patch_to_json(p: &PropPatch) -> Value {
     if let Some(v) = p.inner_ratio { m.insert("inner_ratio".into(), json!(v)); }
     if let Some(v) = &p.path { m.insert("path".into(), path_to_json(v)); }
     if let Some(v) = &p.page { m.insert("page".into(), page_to_json(v)); }
+    if let Some(v) = &p.interactions {
+        m.insert("interactions".into(), Value::Array(v.iter().map(interaction_to_json).collect()));
+    }
+    if let Some(v) = &p.prototype { m.insert("prototype".into(), prototype_to_json(v)); }
     if let Some(v) = &p.text {
         m.insert("text".into(), v.as_ref().map_or(Value::Null, text_to_json));
     }
@@ -499,6 +618,8 @@ fn patch_from_json(v: &Value) -> Result<PropPatch, StoreError> {
         inner_ratio: opt_f64("inner_ratio")?,
         path: v.get("path").map(path_from_json).transpose()?,
         page: v.get("page").map(page_from_json),
+        interactions: v.get("interactions").map(|_| vec_from_json(v, "interactions", interaction_from_json)).transpose()?,
+        prototype: v.get("prototype").map(prototype_from_json).transpose()?,
         text: match v.get("text") {
             None => None,
             Some(Value::Null) => Some(None),
@@ -927,6 +1048,7 @@ impl Store {
         let mut rows = stmt.query([])?;
         let mut by_parent: HashMap<NodeId, Vec<NodeData>> = HashMap::new();
         let mut page = PageSettings::default();
+        let mut prototype = PrototypeSettings::default();
         while let Some(r) = rows.next()? {
             let id = id_from_blob(&r.get::<_, Vec<u8>>(0)?)?;
             let Some(parent) = r.get::<_, Option<Vec<u8>>>(1)? else {
@@ -935,6 +1057,7 @@ impl Store {
                     let props: Value = serde_json::from_str(&r.get::<_, String>(7)?)
                         .map_err(|e| StoreError::Corrupt(e.to_string()))?;
                     page = props.get("page").map(page_from_json).unwrap_or_default();
+                    prototype = props.get("prototype").map(prototype_from_json).transpose()?.unwrap_or_default();
                 }
                 continue;
             };
@@ -951,6 +1074,11 @@ impl Store {
             graph
                 .apply(Op::SetProps { id: root, props: PropPatch { page: Some(page), ..Default::default() } })
                 .map_err(|e| StoreError::Corrupt(format!("invalid stored page settings: {e:?}")))?;
+        }
+        if prototype != PrototypeSettings::default() {
+            graph
+                .apply(Op::SetProps { id: root, props: PropPatch { prototype: Some(prototype), ..Default::default() } })
+                .map_err(|e| StoreError::Corrupt(format!("invalid stored prototype settings: {e:?}")))?;
         }
         let mut queue = VecDeque::from([root]);
         while let Some(pid) = queue.pop_front() {
@@ -1329,4 +1457,53 @@ mod tests {
         // The history patch round-trips.
         let op = Op::SetProps { id: NodeId(0), props: PropPatch { page: Some(page), ..Default::default() } };
         assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
-    }}
+    }
+
+    #[test]
+    fn prototype_data_persists_and_old_rows_load_without_it() {
+        let db = TempDb::new();
+        let mut g = SceneGraph::new(NodeId(0));
+        let frame = |i: u128| NodeData::new(NodeId(i), NodeKind::Frame, 0.0, 0.0, 50.0, 50.0);
+        let mut it = vec![
+            Interaction {
+                id: "a".into(),
+                trigger: Trigger::AfterDelay { ms: 250 },
+                action: Action::Navigate { target: NodeId(2) },
+                transition: Transition { kind: TransitionKind::SlideIn { dir: Direction::Down }, duration_ms: 123, easing: Easing::Linear },
+            },
+            Interaction { id: "b".into(), trigger: Trigger::OnHover, action: Action::OpenUrl { url: "https://x.y".into() }, transition: Transition::default() },
+        ];
+        let proto = PrototypeSettings {
+            flows: vec![Flow { id: "f".into(), name: "Main".into(), start: NodeId(1) }],
+            device: Some(Device { preset: "Phone".into(), w: 390.0, h: 844.0 }),
+            background: Rgba { r: 0.5, g: 0.25, b: 0.75, a: 1.0 },
+        };
+        {
+            let s = Store::open(&db.0).unwrap();
+            s.init_document(&g).unwrap();
+            commit(&s, &mut g, Op::Create { node: frame(1), parent: NodeId(0), index: 0 });
+            commit(&s, &mut g, Op::Create { node: frame(2), parent: NodeId(0), index: 1 });
+            commit(&s, &mut g, Op::SetProps { id: NodeId(1), props: PropPatch { interactions: Some(it.clone()), ..Default::default() } });
+            commit(&s, &mut g, Op::SetProps { id: NodeId(0), props: PropPatch { prototype: Some(proto.clone()), ..Default::default() } });
+            wait_pending_zero(&s, Duration::from_millis(500));
+        }
+        let s = Store::open(&db.0).unwrap();
+        let back = s.load_graph().unwrap().unwrap();
+        assert_eq!(back, g);
+        assert_eq!(back.get(NodeId(1)).unwrap().interactions, it);
+        assert_eq!(back.prototype_settings(), &proto);
+        // Rows written before prototyping existed carry neither key.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_remove(props, '$.interactions', '$.prototype')", []).unwrap());
+        let old = s.load_graph().unwrap().unwrap();
+        assert!(old.get(NodeId(1)).unwrap().interactions.is_empty());
+        assert_eq!(old.prototype_settings(), &PrototypeSettings::default());
+        // History patches round-trip, and a Create carrying interactions does too.
+        it.truncate(1);
+        let op = Op::Batch(vec![
+            Op::SetProps { id: NodeId(1), props: PropPatch { interactions: Some(it), ..Default::default() } },
+            Op::SetProps { id: NodeId(0), props: PropPatch { prototype: Some(proto), ..Default::default() } },
+            Op::Create { node: back.get(NodeId(1)).unwrap().clone(), parent: NodeId(0), index: 0 },
+        ]);
+        assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
+    }
+}

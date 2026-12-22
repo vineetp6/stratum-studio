@@ -300,31 +300,16 @@ pub fn apply_text_edit(
 pub fn apply_text_string(graph: &SceneGraph, id: NodeId, string: &str, patch: &mut PropPatch) -> CommandResult<()> {
     apply_text_edit(graph, id, Some(string), &serde_json::Map::new(), patch)
 }
-/// A batch deleting `ids`. The root is skipped, and so is any node whose ancestor is also
-/// listed (it goes with the ancestor). Returns `None` when nothing is left to delete.
-pub fn build_delete(graph: &SceneGraph, ids: &[NodeId]) -> Option<Op> {
-    let ids: Vec<NodeId> = ids.iter().copied().filter(|&i| i != graph.root()).collect();
-    let mut keep: Vec<NodeId> = Vec::new();
-    for &id in &ids {
-        if !graph.contains(id) || keep.contains(&id) {
-            continue;
-        }
-        let mut cur = graph.parent(id);
-        let mut covered = false;
-        while let Some(p) = cur {
-            if ids.contains(&p) {
-                covered = true;
-                break;
-            }
-            cur = graph.parent(p);
-        }
-        if !covered {
-            keep.push(id);
-        }
-    }
-    (!keep.is_empty()).then(|| Op::Batch(keep.into_iter().map(|id| Op::Delete { id }).collect()))
-}
 
+/// A batch deleting `ids` and cleaning up prototype references to them (see
+/// `stratum_core::scene::delete_with_cleanup`). The root is skipped, and so is any node whose
+/// ancestor is also listed. Returns `None` when nothing is left to delete.
+pub fn build_delete(graph: &SceneGraph, ids: &[NodeId]) -> Option<Op> {
+    match stratum_core::scene::delete_with_cleanup(graph, ids) {
+        Op::Batch(ops) if ops.is_empty() => None,
+        op => Some(op),
+    }
+}
 /// The viewport that shows every node, or the default viewport for an empty page.
 pub fn fit_viewport(graph: &SceneGraph, screen_w: f64, screen_h: f64) -> ViewportState {
     let mut u: Option<(f64, f64, f64, f64)> = None;

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, type PageSettingsInfo, type PageSettingsPatch } from "./bindings";
+import { ExportSection } from "./ExportSection";
 import { Inspector } from "./Inspector";
+import { PresentButton } from "./PresentButton";
+import { PrototypePanel } from "./PrototypePanel";
 import { safe } from "./safe";
 import { useViewStore } from "./viewStore";
 import { zoomByFactor, zoomToFit, zoomToPercent } from "./zoomActions";
@@ -168,18 +171,43 @@ export function PageSection() {
   );
 }
 
-/** Right panel: Design tab with a zoom menu; Page settings or the Inspector. */
+/** Right panel: Design / Prototype tabs with a zoom menu. */
 export function DesignPanel() {
   const hasSelection = useViewStore((s) => s.selection.length > 0);
+  const tab = useViewStore((s) => s.panelTab);
+  const setTab = useViewStore((s) => s.setPanelTab);
+  const tabBtn = (id: "design" | "prototype", label: string) => (
+    <button
+      role="tab"
+      aria-selected={tab === id}
+      className={`rounded-full px-3 py-0.5 text-xs ${tab === id ? "bg-neutral-700 font-semibold" : "text-neutral-400 hover:text-neutral-200"}`}
+      onClick={() => setTab(id)}
+    >
+      {label}
+    </button>
+  );
   return (
     <div className="flex flex-col text-sm">
+      <div className="flex items-center justify-between px-2 pt-2">
+        <PresentButton />
+      </div>
       <div className="flex items-center justify-between border-b border-neutral-700 p-2">
-        <div role="tab" aria-selected className="rounded-full bg-neutral-700 px-3 py-0.5 text-xs">
-          Design
+        <div role="tablist" className="flex items-center gap-1">
+          {tabBtn("design", "Design")}
+          {tabBtn("prototype", "Prototype")}
         </div>
         <ZoomMenu />
       </div>
-      <div className="p-3">{hasSelection ? <Inspector /> : <PageSection />}</div>
+      <div className="p-3">
+        {tab === "prototype" ? (
+          <PrototypePanel />
+        ) : (
+          <>
+            {hasSelection ? <Inspector /> : <PageSection />}
+            <ExportSection />
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -9,7 +9,8 @@ use std::fmt;
 
 use crate::vector::{PathCmd, VectorPath};
 use crate::scene::{
-    NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch, Rgba, SceneGraph, Stroke, TextAlign, TextProps,
+    Action, Device, Direction, Easing, Flow, Interaction, NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch,
+    PrototypeSettings, Rgba, SceneGraph, Stroke, TextAlign, TextProps, Transition, TransitionKind, Trigger,
 };
 
 /// Highest format version this build reads and the version it writes.
@@ -226,6 +227,194 @@ fn parse_page(v: &Json, path: &str) -> Result<PageSettings, ParseError> {
     Ok(p)
 }
 
+fn interaction_json(i: &Interaction) -> Json {
+    let action = match &i.action {
+        Action::Navigate { target } => obj(vec![("target", Json::Str(id_str(*target))), ("type", Json::Str("navigate".into()))]),
+        Action::Back => obj(vec![("type", Json::Str("back".into()))]),
+        Action::OpenUrl { url } => obj(vec![("type", Json::Str("openUrl".into())), ("url", Json::Str(url.clone()))]),
+        Action::ScrollTo { target } => obj(vec![("target", Json::Str(id_str(*target))), ("type", Json::Str("scrollTo".into()))]),
+    };
+    let trigger = match i.trigger {
+        Trigger::OnClick => obj(vec![("type", Json::Str("onClick".into()))]),
+        Trigger::OnHover => obj(vec![("type", Json::Str("onHover".into()))]),
+        Trigger::WhilePressing => obj(vec![("type", Json::Str("whilePressing".into()))]),
+        Trigger::AfterDelay { ms } => obj(vec![("ms", Json::Num(f64::from(ms))), ("type", Json::Str("afterDelay".into()))]),
+    };
+    let t = &i.transition;
+    let mut tf = vec![
+        ("durationMs", Json::Num(f64::from(t.duration_ms))),
+        ("easing", Json::Str(t.easing.name().into())),
+        ("kind", Json::Str(t.kind.name().into())),
+    ];
+    if let Some(d) = t.kind.direction() {
+        tf.push(("direction", Json::Str(d.name().into())));
+    }
+    obj(vec![("action", action), ("id", Json::Str(i.id.clone())), ("transition", obj(tf)), ("trigger", trigger)])
+}
+
+fn prototype_json(p: &PrototypeSettings) -> Json {
+    let c = p.background;
+    let mut fields = vec![
+        ("background", obj(vec![("b", Json::Num(c.b)), ("g", Json::Num(c.g)), ("r", Json::Num(c.r))])),
+        (
+            "flows",
+            Json::Arr(
+                p.flows
+                    .iter()
+                    .map(|f| {
+                        obj(vec![
+                            ("id", Json::Str(f.id.clone())),
+                            ("name", Json::Str(f.name.clone())),
+                            ("start", Json::Str(id_str(f.start))),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ];
+    if let Some(d) = &p.device {
+        fields.push(("device", obj(vec![("h", Json::Num(d.h)), ("preset", Json::Str(d.preset.clone())), ("w", Json::Num(d.w))])));
+    }
+    obj(fields)
+}
+
+fn parse_interactions(v: &Json, path: &str) -> Result<Vec<Interaction>, ParseError> {
+    let mut out = Vec::new();
+    for (i, item) in as_arr(v, path)?.iter().enumerate() {
+        let p = format!("{path}[{i}]");
+        let m = as_obj(item, &p)?;
+        only_keys(m, &["action", "id", "transition", "trigger"], &p)?;
+        let id = as_str(req(m, "id", &p)?, &field(&p, "id"))?.to_string();
+
+        let ap = field(&p, "action");
+        let am = as_obj(req(m, "action", &p)?, &ap)?;
+        let target = |am: &BTreeMap<String, Json>| -> Result<NodeId, ParseError> {
+            let tp = field(&ap, "target");
+            parse_id(as_str(req(am, "target", &ap)?, &tp)?, &tp)
+        };
+        let action = match as_str(req(am, "type", &ap)?, &field(&ap, "type"))? {
+            "navigate" => {
+                only_keys(am, &["target", "type"], &ap)?;
+                Action::Navigate { target: target(am)? }
+            }
+            "scrollTo" => {
+                only_keys(am, &["target", "type"], &ap)?;
+                Action::ScrollTo { target: target(am)? }
+            }
+            "back" => {
+                only_keys(am, &["type"], &ap)?;
+                Action::Back
+            }
+            "openUrl" => {
+                only_keys(am, &["type", "url"], &ap)?;
+                Action::OpenUrl { url: as_str(req(am, "url", &ap)?, &field(&ap, "url"))?.to_string() }
+            }
+            other => return Err(ParseError::new(field(&ap, "type"), format!("unknown action \"{other}\""))),
+        };
+
+        let mut trigger = Trigger::default();
+        if let Some(t) = m.get("trigger") {
+            let tp = field(&p, "trigger");
+            let tm = as_obj(t, &tp)?;
+            trigger = match as_str(req(tm, "type", &tp)?, &field(&tp, "type"))? {
+                "onClick" | "onHover" | "whilePressing" => {
+                    only_keys(tm, &["type"], &tp)?;
+                    match as_str(req(tm, "type", &tp)?, &tp)? {
+                        "onClick" => Trigger::OnClick,
+                        "onHover" => Trigger::OnHover,
+                        _ => Trigger::WhilePressing,
+                    }
+                }
+                "afterDelay" => {
+                    only_keys(tm, &["ms", "type"], &tp)?;
+                    Trigger::AfterDelay { ms: parse_ms(req(tm, "ms", &tp)?, &field(&tp, "ms"))? }
+                }
+                other => return Err(ParseError::new(field(&tp, "type"), format!("unknown trigger \"{other}\""))),
+            };
+        }
+
+        let mut transition = Transition::default();
+        if let Some(t) = m.get("transition") {
+            let tp = field(&p, "transition");
+            let tm = as_obj(t, &tp)?;
+            only_keys(tm, &["direction", "durationMs", "easing", "kind"], &tp)?;
+            if let Some(d) = tm.get("durationMs") {
+                transition.duration_ms = parse_ms(d, &field(&tp, "durationMs"))?;
+            }
+            if let Some(e) = tm.get("easing") {
+                let ep = field(&tp, "easing");
+                transition.easing = Easing::from_name(as_str(e, &ep)?)
+                    .ok_or_else(|| ParseError::new(ep, "unknown easing"))?;
+            }
+            let dir = match tm.get("direction") {
+                Some(d) => {
+                    let dp = field(&tp, "direction");
+                    Some(Direction::from_name(as_str(d, &dp)?).ok_or_else(|| ParseError::new(dp, "unknown direction"))?)
+                }
+                None => None,
+            };
+            if let Some(k) = tm.get("kind") {
+                let kp = field(&tp, "kind");
+                transition.kind = TransitionKind::from_name(as_str(k, &kp)?, dir)
+                    .ok_or_else(|| ParseError::new(kp, "unknown kind, or direction missing or not allowed"))?;
+            } else if dir.is_some() {
+                return Err(ParseError::new(field(&tp, "direction"), "direction needs a kind"));
+            }
+        }
+        out.push(Interaction { id, trigger, action, transition });
+    }
+    Ok(out)
+}
+
+fn parse_ms(v: &Json, path: &str) -> Result<u32, ParseError> {
+    let n = as_num(v, path)?;
+    if n.fract() != 0.0 || !(0.0..=f64::from(crate::scene::MAX_PROTOTYPE_MS)).contains(&n) {
+        return Err(ParseError::new(path, format!("expected an integer from 0 to {}", crate::scene::MAX_PROTOTYPE_MS)));
+    }
+    Ok(n as u32)
+}
+
+fn parse_prototype(v: &Json, path: &str) -> Result<PrototypeSettings, ParseError> {
+    let m = as_obj(v, path)?;
+    only_keys(m, &["background", "device", "flows"], path)?;
+    let mut p = PrototypeSettings::default();
+    if let Some(c) = m.get("background") {
+        let cp = field(path, "background");
+        let cm = as_obj(c, &cp)?;
+        only_keys(cm, &["r", "g", "b"], &cp)?;
+        for (k, slot) in [("r", &mut p.background.r), ("g", &mut p.background.g), ("b", &mut p.background.b)] {
+            if cm.contains_key(k) {
+                *slot = req_num(cm, k, &cp)?;
+            }
+        }
+    }
+    if let Some(d) = m.get("device") {
+        let dp = field(path, "device");
+        let dm = as_obj(d, &dp)?;
+        only_keys(dm, &["h", "preset", "w"], &dp)?;
+        p.device = Some(Device {
+            preset: as_str(req(dm, "preset", &dp)?, &field(&dp, "preset"))?.to_string(),
+            w: req_num(dm, "w", &dp)?,
+            h: req_num(dm, "h", &dp)?,
+        });
+    }
+    if let Some(f) = m.get("flows") {
+        let fp = field(path, "flows");
+        for (i, item) in as_arr(f, &fp)?.iter().enumerate() {
+            let p2 = format!("{fp}[{i}]");
+            let fm = as_obj(item, &p2)?;
+            only_keys(fm, &["id", "name", "start"], &p2)?;
+            let sp = field(&p2, "start");
+            p.flows.push(Flow {
+                id: as_str(req(fm, "id", &p2)?, &field(&p2, "id"))?.to_string(),
+                name: as_str(req(fm, "name", &p2)?, &field(&p2, "name"))?.to_string(),
+                start: parse_id(as_str(req(fm, "start", &p2)?, &sp)?, &sp)?,
+            });
+        }
+    }
+    Ok(p)
+}
+
 fn path_json(p: &VectorPath) -> Json {
     let pt = |k: &str, (x, y): (f64, f64)| [(format!("{k}x"), Json::Num(x)), (format!("{k}y"), Json::Num(y))];
     let cmds = p
@@ -349,6 +538,14 @@ pub fn to_canonical_json(doc: &Document) -> String {
         if id == g.root() && data.page != PageSettings::default() {
             if let Json::Obj(m) = &mut nj {
                 m.insert("page".into(), page_json(&data.page));
+            }
+        }
+        if let Json::Obj(m) = &mut nj {
+            if id == g.root() && data.prototype != PrototypeSettings::default() {
+                m.insert("prototype".into(), prototype_json(&data.prototype));
+            }
+            if !data.interactions.is_empty() {
+                m.insert("interactions".into(), Json::Arr(data.interactions.iter().map(interaction_json).collect()));
             }
         }
         nodes.insert(id_str(id), nj);
@@ -804,8 +1001,8 @@ fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>
     only_keys(
         m,
         &[
-            "children", "cornerRadius", "fills", "flip", "h", "innerRatio", "kind", "locked", "name", "opacity",
-            "page", "path", "pointCount", "strokes", "text", "visible", "w", "x", "y",
+            "children", "cornerRadius", "fills", "flip", "h", "innerRatio", "interactions", "kind", "locked", "name",
+            "opacity", "page", "path", "pointCount", "prototype", "strokes", "text", "visible", "w", "x", "y",
         ],
         path,
     )?;
@@ -838,6 +1035,14 @@ fn parse_node(id: NodeId, v: &Json, path: &str) -> Result<(NodeData, Vec<NodeId>
     parse_shape_fields(m, kind, &mut d, path)?;
     if let Some(p) = m.get("page") {
         d.page = parse_page(p, &field(path, "page"))?;
+    }
+    if let Some(p) = m.get("prototype") {
+        d.prototype = parse_prototype(p, &field(path, "prototype"))?;
+    }
+    if let Some(i) = m.get("interactions") {
+        let ip = field(path, "interactions");
+        d.interactions = parse_interactions(i, &ip)?;
+        crate::scene::check_interactions_shape(&d.interactions).map_err(|e| ParseError::new(ip, e))?;
     }
 
     match (kind == NodeKind::Vector, m.get("path")) {
@@ -894,6 +1099,8 @@ fn full_patch(d: &NodeData) -> PropPatch {
         inner_ratio: None,
         path: None,
         page: Some(d.page),
+        interactions: None,
+        prototype: Some(d.prototype.clone()),
     }
 }
 
@@ -953,6 +1160,9 @@ pub fn from_json(s: &str) -> Result<Document, ParseError> {
             if !seen.insert(*cid) {
                 return Err(ParseError::new(cpath, "node appears more than once in the hierarchy"));
             }
+            if cdata.prototype != PrototypeSettings::default() {
+                return Err(ParseError::new(field(&parsed[cid].2, "prototype"), "only the root node may have prototype settings"));
+            }
             if cdata.page != PageSettings::default() {
                 return Err(ParseError::new(field(&parsed[cid].2, "page"), "only the root node may have page settings"));
             }
@@ -964,6 +1174,15 @@ pub fn from_json(s: &str) -> Result<Document, ParseError> {
     }
     if let Some((_, _, path)) = parsed.iter().find(|(id, _)| !seen.contains(id)).map(|(_, v)| v) {
         return Err(ParseError::new(path.clone(), "node is not reachable from the root"));
+    }
+
+    if !root_data.interactions.is_empty() {
+        return Err(ParseError::new(field(root_path, "interactions"), "the root node cannot have interactions"));
+    }
+    if let Err((id, reason)) = graph.check_prototype() {
+        let path = parsed.get(&id).map_or_else(|| "nodes".to_string(), |(_, _, p)| p.clone());
+        let key = if id == graph.root() { "prototype" } else { "interactions" };
+        return Err(ParseError::new(field(&path, key), reason));
     }
 
     let pages_json = as_arr(req(m, "pages", "$")?, "pages")?;
@@ -1186,4 +1405,95 @@ mod tests {
         // Unknown page key is rejected.
         let bad = json.replacen("\"showInExports\"", "\"bogus\"", 1);
         assert!(from_json(&bad).is_err());
-    }}
+    }
+
+    fn proto_doc() -> Document {
+        use crate::scene::{Device, Flow};
+        let mut g = SceneGraph::new(NodeId(0));
+        for (i, idx) in [(1u128, 0usize), (2, 1)] {
+            g.apply(Op::Create { node: NodeData::new(NodeId(i), NodeKind::Frame, 0.0, 0.0, 100.0, 100.0), parent: NodeId(0), index: idx }).unwrap();
+        }
+        let mut r = NodeData::new(NodeId(3), NodeKind::Rectangle, 0.0, 0.0, 10.0, 10.0);
+        let t = |kind, ms| Transition { kind, duration_ms: ms, easing: Easing::EaseInOut };
+        r.interactions = vec![
+            Interaction {
+                id: "a".into(),
+                trigger: Trigger::AfterDelay { ms: 1500 },
+                action: Action::Navigate { target: NodeId(2) },
+                transition: t(TransitionKind::Push { dir: Direction::Left }, 400),
+            },
+            Interaction { id: "b".into(), trigger: Trigger::OnHover, action: Action::Back, transition: Transition::default() },
+            Interaction {
+                id: "c".into(),
+                trigger: Trigger::WhilePressing,
+                action: Action::OpenUrl { url: "mailto:a@b.c".into() },
+                transition: t(TransitionKind::Dissolve, 0),
+            },
+            Interaction {
+                id: "d".into(),
+                trigger: Trigger::OnClick,
+                action: Action::ScrollTo { target: NodeId(1) },
+                transition: t(TransitionKind::SlideOut { dir: Direction::Up }, 60_000),
+            },
+        ];
+        g.apply(Op::Create { node: r, parent: NodeId(1), index: 0 }).unwrap();
+        let proto = PrototypeSettings {
+            flows: vec![Flow { id: "f".into(), name: "Main \"flow\"".into(), start: NodeId(1) }],
+            device: Some(Device { preset: "iPhone 15".into(), w: 393.0, h: 852.0 }),
+            background: Rgba { r: 1.0, g: 0.5, b: 0.0, a: 1.0 },
+        };
+        g.apply(Op::SetProps { id: NodeId(0), props: PropPatch { prototype: Some(proto), ..Default::default() } }).unwrap();
+        Document { graph: g, pages: vec![] }
+    }
+
+    #[test]
+    fn prototype_round_trips_and_defaults_are_omitted() {
+        let plain = to_canonical_json(&sample());
+        assert!(!plain.contains("\"prototype\"") && !plain.contains("\"interactions\""));
+        let doc = proto_doc();
+        let json = to_canonical_json(&doc);
+        assert!(json.contains("\"afterDelay\"") && json.contains("\"direction\": \"left\""));
+        let back = from_json(&json).unwrap();
+        assert_eq!(back, doc);
+        assert_eq!(to_canonical_json(&back), json);
+    }
+
+    #[test]
+    fn invalid_prototype_data_is_rejected() {
+        let json = to_canonical_json(&proto_doc());
+        let err = |s: String| from_json(&s).unwrap_err();
+        let bad = |from: &str, to: &str| {
+            assert!(json.contains(from), "{from}");
+            json.replacen(from, to, 1)
+        };
+        let n2 = id_str(NodeId(2));
+        let n3 = id_str(NodeId(3));
+        let n77 = id_str(NodeId(77));
+        // Dangling or non-frame navigate target, dangling flow start, non-frame flow start.
+        assert!(err(bad(&format!("\"target\": \"{n2}\""), &format!("\"target\": \"{n77}\""))).path.ends_with(".interactions"));
+        assert!(err(bad(&format!("\"target\": \"{n2}\""), &format!("\"target\": \"{n3}\""))).path.ends_with(".interactions"));
+        assert!(err(bad(&format!("\"start\": \"{}\"", id_str(NodeId(1))), &format!("\"start\": \"{n77}\""))).path.ends_with(".prototype"));
+        assert!(err(bad(&format!("\"start\": \"{}\"", id_str(NodeId(1))), &format!("\"start\": \"{n3}\""))).path.ends_with(".prototype"));
+        // Bad URL, out-of-range values, duplicate ids, unknown keys and names.
+        assert!(err(bad("mailto:a@b.c", "ftp://x")).path.ends_with(".interactions"));
+        assert!(err(bad("\"ms\": 1500", "\"ms\": 60001")).path.ends_with(".ms"));
+        assert!(err(bad("\"durationMs\": 400", "\"durationMs\": -1")).path.ends_with(".durationMs"));
+        assert!(err(bad("\"id\": \"b\"", "\"id\": \"a\"")).path.ends_with(".interactions"));
+        assert!(err(bad("\"easing\": \"easeInOut\"", "\"easing\": \"bounce\"")).path.ends_with(".easing"));
+        assert!(err(bad("\"type\": \"back\"", "\"type\": \"back\",\n            \"x\": 1")).path.ends_with(".x"));
+        assert!(err(bad("\"preset\"", "\"presets\"")).path.contains("device"));
+    }
+
+    #[test]
+    fn prototype_on_a_non_root_node_is_rejected() {
+        let json = to_canonical_json(&proto_doc());
+        let n1 = id_str(NodeId(1));
+        let at = json.find(&format!("\"{n1}\": {{")).unwrap() + n1.len() + 5;
+        let injected = format!("{}\n      \"prototype\": {{ \"device\": {{ \"h\": 1, \"preset\": \"p\", \"w\": 1 }} }},{}", &json[..at], &json[at..]);
+        assert!(from_json(&injected).unwrap_err().path.ends_with(".prototype"));
+        let root = id_str(NodeId(0));
+        let at = json.find(&format!("\"{root}\": {{")).unwrap() + root.len() + 5;
+        let injected = format!("{}\n      \"interactions\": [{{ \"action\": {{ \"type\": \"back\" }}, \"id\": \"x\" }}],{}", &json[..at], &json[at..]);
+        assert!(from_json(&injected).unwrap_err().path.ends_with(".interactions"));
+    }
+}

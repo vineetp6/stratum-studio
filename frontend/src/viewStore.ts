@@ -26,6 +26,16 @@ export interface ViewState {
   mode: "design" | "draw";
   setMode: (mode: "design" | "draw") => void;
   tool: Tool;
+  /** Right panel tab. */
+  panelTab: "design" | "prototype";
+  setPanelTab: (tab: "design" | "prototype") => void;
+  /** The prototype player, when open: the frame it starts on and the flow it was started from. */
+  player: { start: string; flowName: string | null } | null;
+  openPlayer: (start: string, flowName: string | null) => void;
+  closePlayer: () => void;
+  /** Interaction selected on the canvas (an arrow) or expanded in the Prototype panel. Belongs to the single selected node. */
+  activeInteractionId: string | null;
+  setActiveInteractionId: (id: string | null) => void;
   selection: string[];
   viewport: ViewportState;
   /** Canvas host size in CSS px, reported by FrameCanvas. */
@@ -61,6 +71,18 @@ export const useViewStore = create<ViewState>((set) => ({
   editingText: null,
   setEditingText: (editingText) => set({ editingText }),
   tool: "select",
+  panelTab: "design",
+  setPanelTab: (panelTab) =>
+    set((s) => ({
+      panelTab,
+      // Creation tools are design-only.
+      ...(panelTab === "prototype" && s.tool !== "select" && s.tool !== "pan" ? { tool: "select" as Tool, pen: null, penHover: null, pencil: null } : {}),
+    })),
+  player: null,
+  openPlayer: (start, flowName) => set({ player: { start, flowName } }),
+  closePlayer: () => set({ player: null }),
+  activeInteractionId: null,
+  setActiveInteractionId: (activeInteractionId) => set({ activeInteractionId }),
   lastShape: "rectangle",
   lastPenTool: "pen",
   mode: "design",
@@ -84,8 +106,13 @@ export const useViewStore = create<ViewState>((set) => ({
   setDrawStroke: (p) => set((s) => ({ drawStroke: { ...s.drawStroke, ...p } })),
   setTool: (tool) =>
     set((s) => ({ tool, ...(tool !== "pen" ? { pen: null, penHover: null } : {}), ...(tool !== "pencil" ? { pencil: null } : {}), lastPenTool: tool === "pen" || tool === "pencil" ? tool : s.lastPenTool, lastShape: (SHAPE_TOOLS as readonly string[]).includes(tool) ? (tool as ShapeTool) : s.lastShape })),
-  setSelection: (ids) => set({ selection: [...new Set(ids)] }),
-  clearSelection: () => set({ selection: [] }),
+  setSelection: (ids) =>
+    set((s) => {
+      const next = [...new Set(ids)];
+      const same = next.length === s.selection.length && next.every((id, i) => id === s.selection[i]);
+      return same ? { selection: next } : { selection: next, activeInteractionId: null };
+    }),
+  clearSelection: () => set({ selection: [], activeInteractionId: null }),
   setViewport: (viewport) => set({ viewport }),
   setCanvasSize: (w, h) => set({ canvasSize: { w, h } }),
   panBy: (dx, dy) => set((s) => ({ viewport: panBy(s.viewport, dx, dy) })),

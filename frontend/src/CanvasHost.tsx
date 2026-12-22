@@ -5,6 +5,7 @@ import { addPoint, dragHandle, emptyPen, isNearFirst, removeLast, toSegments } f
 import { PenOverlay } from "./PenOverlay";
 import { addSample, strokeToSegments } from "./pencil";
 import { PencilOverlay } from "./PencilOverlay";
+import { deleteActiveInteraction, PrototypeOverlay } from "./PrototypeOverlay";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { ErrorToast } from "./ErrorToast";
 import { FrameCanvas } from "./FrameCanvas";
@@ -189,6 +190,10 @@ export function CanvasHost() {
           e.preventDefault();
           void openTextEditor(s.selection[0]);
         }
+      } else if ((e.key === "Delete" || e.key === "Backspace") && s.panelTab === "prototype" && s.activeInteractionId && s.selection.length === 1) {
+        // An arrow is selected: remove its interaction, not the node.
+        e.preventDefault();
+        void deleteActiveInteraction();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (s.selection.length) void safe(commands.deleteNodes(s.selection));
       } else if (e.shiftKey && e.key === "1") {
@@ -200,6 +205,8 @@ export function CanvasHost() {
         }
         s.clearSelection();
         s.setTool("select");
+      } else if (!mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "e") {
+        s.setPanelTab(s.panelTab === "design" ? "prototype" : "design");
       } else if (!mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "p") {
         s.setTool("pencil");
       } else if (!mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "l") {
@@ -418,6 +425,7 @@ export function CanvasHost() {
 
   const zoom = useViewStore((s) => s.viewport.zoom);
   const tool = useViewStore((s) => s.tool);
+  const prototypeMode = useViewStore((s) => s.panelTab === "prototype");
 
   return (
     <div
@@ -437,6 +445,7 @@ export function CanvasHost() {
     >
       <FrameCanvas host={ref} />
       <SelectionOverlay onHandleDown={onHandleDown} />
+      {prototypeMode && <PrototypeOverlay />}
       <PenOverlay />
       <PencilOverlay />
       <TextEditor />

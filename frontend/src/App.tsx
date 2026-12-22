@@ -2,6 +2,7 @@ import { CanvasHost } from "./CanvasHost";
 import { GpuBanner } from "./GpuBanner";
 import { DesignPanel } from "./DesignPanel";
 import { LayersPanel } from "./LayersPanel";
+import { PrototypePlayer } from "./PrototypePlayer";
 
 export default function App() {
   return (
@@ -21,6 +22,7 @@ export default function App() {
           <DesignPanel />
         </aside>
       </div>
+      <PrototypePlayer />
     </div>
   );
 }

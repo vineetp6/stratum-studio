@@ -234,6 +234,65 @@ async importImage(path: string) : Promise<Result<string, CommandError>> {
 }
 },
 /**
+ * Exports the selection-independent `node_ids` (or the whole page) as a PNG or JPEG file.
+ * Fails if no GPU is available.
+ */
+async exportImage(path: string, format: string, scale: number, quality: number | null, nodeIds: string[] | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_image", { path, format, scale, quality, nodeIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Exports `node_ids` (or the whole page) as an SVG file. Works without a GPU.
+ */
+async exportSvgFile(path: string, nodeIds: string[] | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_svg_file", { path, nodeIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Exports `node_ids` (or the whole page) as a PDF file with one page per frame (1 px = 1 pt).
+ * Works without a GPU.
+ */
+async exportPdfFile(path: string, nodeIds: string[] | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_pdf_file", { path, nodeIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks for a file to save to. Returns `None` when the user cancels.
+ * 
+ * Async so the blocking dialog runs off the main thread.
+ */
+async pickSavePath(defaultName: string, extension: string) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pick_save_path", { defaultName, extension }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks for a folder. Returns `None` when the user cancels.
+ */
+async pickFolder() : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pick_folder") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The layer tree projection of the open document (empty when none is open).
  */
 async layerTree() : Promise<LayerNode[]> {
@@ -310,6 +369,100 @@ async setPageSettings(patch: PageSettingsPatch) : Promise<Result<PageSettingsInf
     else return { status: "error", error: e  as any };
 }
 },
+async getInteractions(id: string) : Promise<Result<InteractionInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_interactions", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Replaces the interactions of a node as one undoable edit. A list that changes nothing is not recorded.
+ */
+async setInteractions(id: string, interactions: InteractionInfo[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_interactions", { id, interactions }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getPrototype() : Promise<Result<PrototypeInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_prototype") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Updates flows, device and background as one undoable edit. A patch that changes nothing is not recorded.
+ */
+async setPrototype(patch: PrototypePatch) : Promise<Result<PrototypeInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_prototype", { patch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Connection data for the Prototype overlay, fetched in one call.
+ */
+async prototypeOverlay() : Promise<Result<PrototypeOverlay, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("prototype_overlay") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The topmost top-level frame at a world point, without changing the selection. `exclude` is the
+ * connection source; the frame that contains it is skipped.
+ */
+async frameAt(x: number, y: number, exclude: string | null) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("frame_at", { x, y, exclude }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Hotspots and size of a frame, for the prototype player.
+ */
+async playerHotspots(frameId: string) : Promise<Result<PlayerFrame, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("player_hotspots", { frameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Renders a frame as a PNG at `scale` pixels per unit (1 to 4 is typical). Fails if no GPU is available.
+ */
+async renderFramePng(id: string, scale: number) : Promise<Result<TAURI_RESPONSE, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("render_frame_png", { id, scale }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens an http, https or mailto link with the system handler.
+ */
+async openUrl(url: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_url", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Returns what the editor overlay needs for text node `id`, or `None` if it is not a text node.
  */
@@ -364,11 +517,20 @@ selectionChanged: "selection-changed"
 
 /** user-defined types **/
 
+export type ActionInfo = { type: "navigate"; target: string } | { type: "back" } | { type: "openUrl"; url: string } | { type: "scrollTo"; target: string }
 export type CommandError = { type: "NotImplemented"; message: string } | { type: "Failed"; message: string }
 /**
  * A menu action failed (for example a file dialog command); show the message to the user.
  */
 export type CommandFailed = { message: string }
+export type DeviceInfo = { preset: string; w: number; h: number }
+export type DirectionInfo = "left" | "right" | "up" | "down"
+export type EasingInfo = "linear" | "easeIn" | "easeOut" | "easeInOut"
+export type FlowInfo = { id: string; name: string; 
+/**
+ * The starting frame.
+ */
+start: string }
 /**
  * A new frame is ready; fetch it with the `take_frame` command.
  */
@@ -421,6 +583,15 @@ export type GpuUnavailable = { attempted_backends: string[]; message: string }
  */
 export type GuideLine = { vertical: boolean; position: number }
 /**
+ * A node (or the frame itself) with interactions, in frame-relative coordinates.
+ */
+export type Hotspot = { id: string; x: number; y: number; w: number; h: number; interactions: InteractionInfo[] }
+export type InteractionInfo = { 
+/**
+ * Unique among the interactions of one node.
+ */
+id: string; trigger: TriggerInfo; action: ActionInfo; transition: TransitionInfo }
+/**
  * One row of the layer tree projection. Rows come in depth-first order with each node's
  * children in scene-graph order (index 0 is painted first, so it is at the bottom).
  * Top-level nodes have the document root as `parent`.
@@ -464,6 +635,18 @@ inner_ratio: number; fills: PaintInfo[]; strokes: StrokeInfo[];
  * Present for text nodes.
  */
 text: TextStyleInfo | null }
+/**
+ * A flow with the world bounds of its starting frame.
+ */
+export type OverlayFlow = { id: string; name: string; x: number; y: number; w: number; h: number }
+/**
+ * An interaction arrow: `target` is the frame a Navigate action opens, with its world bounds.
+ */
+export type OverlayLink = { id: string; target: string; x: number; y: number; w: number; h: number }
+/**
+ * A node that has at least one navigation arrow, with its world bounds.
+ */
+export type OverlayNode = { id: string; x: number; y: number; w: number; h: number; links: OverlayLink[] }
 /**
  * Page settings as sent to the frontend.
  */
@@ -510,9 +693,45 @@ export type PathSegment = { type: "MoveTo"; x: number; y: number } | { type: "Li
  */
 { type: "CubicTo"; x1: number; y1: number; x2: number; y2: number; x: number; y: number } | { type: "Close" }
 /**
+ * What the player needs to show one frame.
+ */
+export type PlayerFrame = { name: string; w: number; h: number; 
+/**
+ * Back to front: later hotspots are painted above earlier ones.
+ */
+hotspots: Hotspot[]; anchors: ScrollAnchor[] }
+/**
  * A partial property update for a node, as a JSON-encoded object.
  */
 export type PropsPatch = { node_id: string; json: string }
+/**
+ * Prototype settings as sent to the frontend.
+ */
+export type PrototypeInfo = { flows: FlowInfo[]; device: DeviceInfo | null; 
+/**
+ * Player background as `#rrggbb`.
+ */
+background: string }
+/**
+ * Everything the canvas needs to draw prototype connections, in world space.
+ */
+export type PrototypeOverlay = { nodes: OverlayNode[]; flows: OverlayFlow[] }
+/**
+ * Partial update of the prototype settings. Absent fields stay unchanged.
+ */
+export type PrototypePatch = { 
+/**
+ * Replaces the whole flow list.
+ */
+flows: FlowInfo[] | null; device: DeviceInfo | null; 
+/**
+ * Removes the device (a `device` in the same patch is ignored).
+ */
+clear_device: boolean | null; 
+/**
+ * `#rrggbb`.
+ */
+background: string | null }
 export type ResizeHandle = "N" | "S" | "E" | "W" | "NE" | "NW" | "SE" | "SW"
 /**
  * An autosave or explicit save failed.
@@ -522,6 +741,10 @@ export type SaveFailed = { message: string }
  * The Scene_Graph changed; the frontend should refresh its layer projection.
  */
 export type SceneChanged = { changed_ids: string[] }
+/**
+ * A node inside the frame that a Scroll-to action can target, with its frame-relative position.
+ */
+export type ScrollAnchor = { id: string; x: number; y: number }
 /**
  * The selection changed.
  */
@@ -552,6 +775,13 @@ export type TextStyleInfo = { font_family: string; font_size: number; font_weigh
  * Line height as a multiple of the size.
  */
 line_height: number; letter_spacing: number; text_align: string }
+export type TransitionInfo = { kind: TransitionKindInfo; 
+/**
+ * 0 to 60000.
+ */
+duration_ms: number; easing: EasingInfo }
+export type TransitionKindInfo = { type: "instant" } | { type: "dissolve" } | { type: "slideIn"; dir: DirectionInfo } | { type: "slideOut"; dir: DirectionInfo } | { type: "push"; dir: DirectionInfo }
+export type TriggerInfo = { type: "onClick" } | { type: "onHover" } | { type: "whilePressing" } | { type: "afterDelay"; ms: number }
 /**
  * Camera state sent by the frontend.
  */

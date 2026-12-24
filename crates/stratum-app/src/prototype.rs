@@ -7,9 +7,11 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use stratum_core::scene::{
-    Action, Device, Direction, NodeKind, Easing, Flow, Interaction, NodeId, Op, PropPatch, PrototypeSettings, SceneGraph, Transition,
+    Action, Device, Direction, Easing, Flow, Interaction, NodeId, Op, PropPatch, PrototypeSettings, SceneGraph, Transition,
     TransitionKind, Trigger,
 };
+#[cfg(test)]
+use stratum_core::scene::NodeKind;
 use tauri::{AppHandle, State};
 
 use crate::commands::{apply_edit, failed, format_id, lock_session, parse_id, AppState, CommandResult, NodeIdString};
@@ -392,7 +394,7 @@ pub(crate) fn frame_at_point(graph: &SceneGraph, x: f64, y: f64, exclude: Option
     });
     graph.children(root).iter().rev().copied().find(|&id| {
         let Some(n) = graph.get(id) else { return false };
-        if n.kind != NodeKind::Frame || !n.visible || Some(id) == skip {
+        if !n.kind.is_container() || !n.visible || Some(id) == skip {
             return false;
         }
         graph.world_bounds(id).is_some_and(|(fx, fy, w, h)| x >= fx && x <= fx + w && y >= fy && y <= fy + h)

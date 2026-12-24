@@ -234,6 +234,287 @@ async importImage(path: string) : Promise<Result<string, CommandError>> {
 }
 },
 /**
+ * Turns `ids` (default: the selection) into a main component and selects it.
+ */
+async createComponent(ids: string[] | null) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_component", { ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Creates an instance of a component with its top-left corner at world `(x, y)` and selects it.
+ */
+async createInstance(componentId: string, x: number, y: number) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_instance", { componentId, x, y }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Re-syncs all instances of a component from the main component, keeping overridden properties.
+ */
+async updateInstances(componentId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_instances", { componentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns an instance into a normal frame.
+ */
+async detachInstance(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detach_instance", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The main components of the open document.
+ */
+async listComponents() : Promise<ComponentInfo[]> {
+    return await TAURI_INVOKE("list_components");
+},
+/**
+ * Selects the main component of an instance and returns its id.
+ */
+async goToMain(instanceId: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("go_to_main", { instanceId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The colour and text styles of the open document.
+ */
+async getStyles() : Promise<StylesInfo> {
+    return await TAURI_INVOKE("get_styles");
+},
+/**
+ * Creates a colour style from the first fill of `from_node` (default black) and returns its id.
+ */
+async createColorStyle(name: string, fromNode: string | null) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_color_style", { name, fromNode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Creates a text style from the text properties of `from_node` and returns its id.
+ */
+async createTextStyle(name: string, fromNode: string | null) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_text_style", { name, fromNode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Edits a colour style and updates every node that uses it, as one undoable edit.
+ */
+async updateColorStyle(id: string, patch: ColorStylePatch) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_color_style", { id, patch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Edits a text style and refits every text node that uses it, as one undoable edit.
+ */
+async updateTextStyle(id: string, patch: TextStylePatch) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_text_style", { id, patch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameStyle(id: string, name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_style", { id, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a style; nodes that used it keep their values.
+ */
+async deleteStyle(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_style", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Applies a style to nodes. `slot` picks `fill` (default) or `stroke` for a colour style.
+ */
+async applyStyle(nodeIds: string[], styleId: string, slot: StyleKind | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_style", { nodeIds, styleId, slot }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Clears the style reference of `kind` on nodes, keeping their values.
+ */
+async detachStyle(nodeIds: string[], kind: StyleKind) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detach_style", { nodeIds, kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The variable collections of the open document.
+ */
+async getVariables() : Promise<VariablesInfo> {
+    return await TAURI_INVOKE("get_variables");
+},
+/**
+ * Creates a collection with one mode named "Mode 1" and returns its id.
+ */
+async createCollection(name: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_collection", { name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameCollection(collection: string, name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_collection", { collection, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCollection(collection: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_collection", { collection }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds a mode that copies the first mode's values and returns its id.
+ */
+async addMode(collection: string, name: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_mode", { collection, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameMode(collection: string, mode: string, name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_mode", { collection, mode, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a mode; the last mode of a collection cannot be deleted.
+ */
+async deleteMode(collection: string, mode: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_mode", { collection, mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setActiveMode(collection: string, mode: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_active_mode", { collection, mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Creates a variable with the default value of `kind` in every mode and returns its id.
+ */
+async createVariable(collection: string, name: string, kind: VariableKind) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_variable", { collection, name, kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameVariable(collection: string, variable: string, name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_variable", { collection, variable, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteVariable(collection: string, variable: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_variable", { collection, variable }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setVariableValue(collection: string, variable: string, mode: string, value: VariableValue) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_variable_value", { collection, variable, mode, value }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Binds a property (`fill`, `stroke`, `opacity`, `corner_radius`, `width`, `height`, `visible`
+ * or `text`) of the nodes to a variable of the matching type and applies its current value.
+ */
+async bindVariable(nodeIds: string[], property: string, variableId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("bind_variable", { nodeIds, property, variableId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes the binding of a property from the nodes; they keep their current value.
+ */
+async unbindVariable(nodeIds: string[], property: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("unbind_variable", { nodeIds, property }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Exports the selection-independent `node_ids` (or the whole page) as a PNG or JPEG file.
  * Fails if no GPU is available.
  */
@@ -323,6 +604,106 @@ async setSelection(ids: string[]) : Promise<Result<null, CommandError>> {
 async selectAt(x: number, y: number, additive: boolean) : Promise<Result<string[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("select_at", { x, y, additive }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Aligns the selection to its bounds or to the parent frame.
+ */
+async alignSelection(kind: AlignKind, to: AlignTarget) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("align_selection", { kind, to }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Spaces three or more selected nodes evenly along an axis.
+ */
+async distributeSelection(axis: LayoutAxis) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("distribute_selection", { axis }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Mirrors the selection within its bounds.
+ */
+async flipSelection(axis: LayoutAxis) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("flip_selection", { axis }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Arranges the selection into evenly spaced rows.
+ */
+async tidyUpSelection() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tidy_up_selection") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Renames the selected layers. Returns how many names changed.
+ */
+async renameLayers(mode: RenameMode) : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_layers", { mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Groups the selection into a frame and selects the frame.
+ */
+async groupSelection() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("group_selection") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ungroups the selected frames and selects their children.
+ */
+async ungroupSelection() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ungroup_selection") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Fills the selected text layers with deterministic placeholder text. Returns how many changed.
+ */
+async fillPlaceholderText(kind: PlaceholderKind, seed: number | null) : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("fill_placeholder_text", { kind, seed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Exports every top-level frame as `<name>@<scale>x.png` into `folder`. Returns how many files
+ * were written. Fails if no GPU is available. Rendering runs off the UI thread.
+ */
+async exportAllFrames(folder: string, scale: number) : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_all_frames", { folder, scale }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -518,11 +899,38 @@ selectionChanged: "selection-changed"
 /** user-defined types **/
 
 export type ActionInfo = { type: "navigate"; target: string } | { type: "back" } | { type: "openUrl"; url: string } | { type: "scrollTo"; target: string }
+export type AlignKind = "left" | "centerH" | "right" | "top" | "centerV" | "bottom"
+export type AlignTarget = "selection" | "parent"
+/**
+ * The variable a node property is bound to.
+ */
+export type BindingInfo = { variable_id: string; name: string }
+export type CollectionInfo = { id: string; name: string; modes: ModeInfo[]; active_mode: string; variables: VariableInfo[] }
+/**
+ * A colour style as sent to the frontend.
+ */
+export type ColorStyleInfo = { id: string; name: string; 
+/**
+ * `#rrggbbaa`.
+ */
+color: string }
+/**
+ * Partial update of a colour style. Absent fields stay unchanged.
+ */
+export type ColorStylePatch = { name: string | null; 
+/**
+ * `#rrggbb` or `#rrggbbaa`; the alpha channel is the style's opacity.
+ */
+color: string | null }
 export type CommandError = { type: "NotImplemented"; message: string } | { type: "Failed"; message: string }
 /**
  * A menu action failed (for example a file dialog command); show the message to the user.
  */
 export type CommandFailed = { message: string }
+/**
+ * A main component as listed in the Assets panel.
+ */
+export type ComponentInfo = { id: string; name: string; w: number; h: number; instance_count: number }
 export type DeviceInfo = { preset: string; w: number; h: number }
 export type DirectionInfo = "left" | "right" | "up" | "down"
 export type EasingInfo = "linear" | "easeIn" | "easeOut" | "easeInOut"
@@ -602,9 +1010,14 @@ export type LayerNode = { id: string; parent: string;
  */
 index: number; depth: number; name: string; kind: string; visible: boolean; locked: boolean; 
 /**
- * True for frames, the only nodes that can have children.
+ * True for frames and instances, the only nodes that can have children.
  */
-is_container: boolean; child_count: number }
+is_container: boolean; 
+/**
+ * True for frames marked as main components.
+ */
+is_component: boolean; child_count: number }
+export type LayoutAxis = "horizontal" | "vertical"
 export type MarqueeRect = { x: number; y: number; w: number; h: number }
 /**
  * A menu action that needs view state; the frontend performs it. `action` is `zoom-in`,
@@ -615,6 +1028,11 @@ export type MenuAction = { action: string }
  * A blob referenced by a node is missing from the Blob_Store.
  */
 export type MissingAsset = { node_id: string; hash: string }
+export type ModeInfo = { id: string; name: string }
+/**
+ * The value of a variable in one mode.
+ */
+export type ModeValueInfo = { mode_id: string; value: VariableValue }
 /**
  * World-space bounds of a node, for drawing selection handles.
  */
@@ -634,7 +1052,24 @@ inner_ratio: number; fills: PaintInfo[]; strokes: StrokeInfo[];
 /**
  * Present for text nodes.
  */
-text: TextStyleInfo | null }
+text: TextStyleInfo | null; 
+/**
+ * Id of the colour style the first fill follows.
+ */
+fill_style: string | null; 
+/**
+ * Id of the colour style the first stroke follows.
+ */
+stroke_style: string | null; 
+/**
+ * Id of the text style a text node follows.
+ */
+text_style: string | null; 
+/**
+ * Bound properties (`fill`, `stroke`, `opacity`, `corner_radius`, `width`, `height`,
+ * `visible`, `text`) and the variable each follows.
+ */
+bindings: Partial<{ [key in string]: BindingInfo }> }
 /**
  * A flow with the world bounds of its starting frame.
  */
@@ -692,6 +1127,7 @@ export type PathSegment = { type: "MoveTo"; x: number; y: number } | { type: "Li
  * Cubic Bézier with control points `(x1, y1)` and `(x2, y2)` ending at `(x, y)`.
  */
 { type: "CubicTo"; x1: number; y1: number; x2: number; y2: number; x: number; y: number } | { type: "Close" }
+export type PlaceholderKind = "sentence" | "paragraph" | "name" | "number"
 /**
  * What the player needs to show one frame.
  */
@@ -732,6 +1168,15 @@ clear_device: boolean | null;
  * `#rrggbb`.
  */
 background: string | null }
+export type RenameMode = 
+/**
+ * Replaces every occurrence of `find` (plain text, not a pattern).
+ */
+{ type: "Replace"; find: string; replace: string; case_sensitive: boolean } | { type: "Prefix"; prefix: string } | { type: "Suffix"; suffix: string } | 
+/**
+ * Names the layers `pattern` with `{n}` replaced by `start`, `start + 1`, ... in layer order.
+ */
+{ type: "Number"; pattern: string; start: number }
 export type ResizeHandle = "N" | "S" | "E" | "W" | "NE" | "NW" | "SE" | "SW"
 /**
  * An autosave or explicit save failed.
@@ -750,6 +1195,11 @@ export type ScrollAnchor = { id: string; x: number; y: number }
  */
 export type SelectionChanged = { selected_ids: string[] }
 export type StrokeInfo = { paint: PaintInfo; width: number }
+/**
+ * Which node property a style reference controls.
+ */
+export type StyleKind = "fill" | "stroke" | "text"
+export type StylesInfo = { colors: ColorStyleInfo[]; texts: TextStyleEntry[] }
 export type TAURI_RESPONSE = null
 /**
  * A text node as the editor overlay needs it. Position and size are in world space.
@@ -768,6 +1218,18 @@ align: string; auto_width: boolean;
  */
 color: string }
 /**
+ * A text style as sent to the frontend. Field names match `TextStyleInfo` of node props.
+ */
+export type TextStyleEntry = { id: string; name: string; font_family: string; font_size: number; font_weight: number; 
+/**
+ * Line height as a multiple of the size.
+ */
+line_height: number; letter_spacing: number; 
+/**
+ * `left`, `center` or `right`.
+ */
+text_align: string }
+/**
  * Text style of a text node. `text_align` is `left`, `center` or `right`.
  */
 export type TextStyleInfo = { font_family: string; font_size: number; font_weight: number; 
@@ -775,6 +1237,10 @@ export type TextStyleInfo = { font_family: string; font_size: number; font_weigh
  * Line height as a multiple of the size.
  */
 line_height: number; letter_spacing: number; text_align: string }
+/**
+ * Partial update of a text style. Absent fields stay unchanged.
+ */
+export type TextStylePatch = { name: string | null; font_family: string | null; font_size: number | null; font_weight: number | null; line_height: number | null; letter_spacing: number | null; text_align: string | null }
 export type TransitionInfo = { kind: TransitionKindInfo; 
 /**
  * 0 to 60000.
@@ -782,6 +1248,20 @@ export type TransitionInfo = { kind: TransitionKindInfo;
 duration_ms: number; easing: EasingInfo }
 export type TransitionKindInfo = { type: "instant" } | { type: "dissolve" } | { type: "slideIn"; dir: DirectionInfo } | { type: "slideOut"; dir: DirectionInfo } | { type: "push"; dir: DirectionInfo }
 export type TriggerInfo = { type: "onClick" } | { type: "onHover" } | { type: "whilePressing" } | { type: "afterDelay"; ms: number }
+export type VariableInfo = { id: string; name: string; kind: VariableKind; 
+/**
+ * One entry per mode, in the order of the collection's modes.
+ */
+values: ModeValueInfo[] }
+/**
+ * The type of a variable as sent to and from the frontend.
+ */
+export type VariableKind = "color" | "number" | "string" | "boolean"
+/**
+ * A variable value as sent to and from the frontend. Colours are `#rrggbb` or `#rrggbbaa`.
+ */
+export type VariableValue = { type: "color"; value: string } | { type: "number"; value: number } | { type: "string"; value: string } | { type: "boolean"; value: boolean }
+export type VariablesInfo = { collections: CollectionInfo[] }
 /**
  * Camera state sent by the frontend.
  */

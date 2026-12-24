@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, TextStr};
 use stratum_core::blob::BlobStore;
-use stratum_core::scene::{NodeId, NodeKind, SceneGraph};
+use stratum_core::scene::{NodeId, SceneGraph};
+#[cfg(test)]
+use stratum_core::scene::NodeKind;
 use svg2pdf::usvg::{self, fontdb};
 
 use crate::error::RenderError;
@@ -30,7 +32,7 @@ fn err(e: impl std::fmt::Display) -> RenderError {
 
 /// Splits `target` into the export targets of the individual pages.
 fn page_targets(graph: &SceneGraph, target: &ExportTarget) -> Vec<ExportTarget> {
-    let is_frame = |id: &NodeId| graph.get(*id).is_some_and(|n| n.kind == NodeKind::Frame);
+    let is_frame = |id: &NodeId| graph.get(*id).is_some_and(|n| n.kind.is_container());
     match target {
         ExportTarget::Page => {
             let top = graph.children(graph.root()).to_vec();

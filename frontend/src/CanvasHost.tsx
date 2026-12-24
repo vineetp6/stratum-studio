@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { commands, events, type GestureStart, type GestureUpdate, type ResizeHandle } from "./bindings";
 import { isCreationTool, isLineTool, normalizeRect, worldDelta, type CreationTool } from "./geometry";
 import { addPoint, dragHandle, emptyPen, isNearFirst, removeLast, toSegments } from "./pen";
+import { COMPONENT_DRAG_TYPE, createComponentFromSelection, insertInstance } from "./AssetsPanel";
 import { PenOverlay } from "./PenOverlay";
 import { addSample, strokeToSegments } from "./pencil";
 import { PencilOverlay } from "./PencilOverlay";
@@ -13,9 +14,11 @@ import { safe, useErrorStore } from "./safe";
 import { TextEditor } from "./TextEditor";
 import { openTextEditor } from "./textEditing";
 import { Toolbar } from "./Toolbar";
-import { useViewStore, type Tool } from "./viewStore";
+import { useViewStore, type LeftTab, type Tool } from "./viewStore";
 import { screenToWorld, wheelZoomFactor } from "./viewport";
 import { zoomByFactor, zoomToFit } from "./zoomActions";
+
+const LEFT_TAB_KEYS: Record<string, LeftTab> = { Digit1: "layers", Digit2: "assets", Digit3: "tools", Digit4: "variables" };
 
 const TOOL_KEYS: Record<string, Tool> = {
   v: "select",
@@ -159,7 +162,16 @@ export function CanvasHost() {
       if (isEditable(e.target)) return;
       const s = store.getState();
       const mod = e.ctrlKey || e.metaKey;
-      if (e.code === "Space") {
+      const leftTab = e.altKey && !e.shiftKey ? LEFT_TAB_KEYS[e.code] : undefined;
+      if (mod && e.altKey && !e.shiftKey && e.code === "KeyK") {
+        // Create component from the selection.
+        e.preventDefault();
+        void createComponentFromSelection();
+      } else if (leftTab) {
+        // Alt+1..4 and Ctrl+Alt+1..4 switch the left panel section.
+        e.preventDefault();
+        s.setLeftTab(leftTab);
+      } else if (e.code === "Space") {
         spaceDown.current = true;
         e.preventDefault();
       } else if (mod && e.key.toLowerCase() === "z") {
@@ -442,6 +454,22 @@ export function CanvasHost() {
       onPointerCancel={endDrag}
       onDoubleClick={onDoubleClick}
       onContextMenu={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer?.types ?? []).includes(COMPONENT_DRAG_TYPE)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDrop={(e) => {
+        const id = e.dataTransfer?.getData(COMPONENT_DRAG_TYPE);
+        if (!id) return;
+        e.preventDefault();
+        const w = toWorld(e.clientX, e.clientY);
+        void (async () => {
+          const c = (await commands.listComponents()).find((x) => x.id === id);
+          if (c) await insertInstance(c, w.x, w.y);
+        })();
+      }}
     >
       <FrameCanvas host={ref} />
       <SelectionOverlay onHandleDown={onHandleDown} />
@@ -455,7 +483,7 @@ export function CanvasHost() {
         className="absolute bottom-3 left-3 flex items-center gap-1 rounded bg-neutral-800 p-1 text-xs"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <button className="px-2" onClick={() => zoomByFactor(1 / 1.25)} aria-label="Zoom out">−</button>
+        <button className="px-2" onClick={() => zoomByFactor(1 / 1.25)} aria-label="Zoom out">âˆ’</button>
         <span className="w-14 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
         <button className="px-2" onClick={() => zoomByFactor(1.25)} aria-label="Zoom in">+</button>
         <button className="px-2" onClick={() => void zoomToFit()}>Fit</button>

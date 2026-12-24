@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { commands, events, type InteractionInfo, type NodeBounds, type PrototypeOverlay as OverlayData } from "./bindings";
+import { commands, events, type FlowInfo, type InteractionInfo, type LayerNode, type NodeBounds, type PrototypeOverlay as OverlayData } from "./bindings";
 import { worldToScreenRect } from "./geometry";
 import { safe } from "./safe";
 import { useViewStore } from "./viewStore";
@@ -44,6 +44,8 @@ export function PrototypeOverlay() {
   const active = useViewStore((s) => s.activeInteractionId);
   const [data, setData] = useState<OverlayData>({ nodes: [], flows: [] });
   const [bounds, setBounds] = useState<NodeBounds[]>([]);
+  const [topFrames, setTopFrames] = useState<string[]>([]);
+  const [starts, setStarts] = useState<string[]>([]);
   const [linking, setLinking] = useState<Linking | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const stop = useRef<(() => void) | null>(null);
@@ -53,6 +55,14 @@ export function PrototypeOverlay() {
     const refresh = () => {
       commands.prototypeOverlay().then((r) => !cancelled && r.status === "ok" && setData(r.data)).catch(() => {});
       commands.selectionBounds().then((b) => !cancelled && setBounds(b)).catch(() => {});
+      Promise.resolve()
+        .then(() => commands.layerTree())
+        .then((tree: LayerNode[]) => !cancelled && setTopFrames(tree.filter((n) => n.kind === "frame" && n.depth === 0).map((n) => n.id)))
+        .catch(() => {});
+      Promise.resolve()
+        .then(() => commands.getPrototype())
+        .then((r) => !cancelled && r.status === "ok" && setStarts(r.data.flows.map((f) => f.start)))
+        .catch(() => {});
     };
     refresh();
     let off: (() => void) | undefined;
@@ -148,14 +158,49 @@ export function PrototypeOverlay() {
 
   const hasSelection = selection.length > 0;
 
+  /** Rewrites the full flow list from the current document state (one undo step). */
+  const editFlows = async (change: (flows: FlowInfo[]) => FlowInfo[]) => {
+    const p = await safe(commands.getPrototype());
+    if (!p) return;
+    const r = await safe(commands.setPrototype({ flows: change(p.flows), device: null, clear_device: null, background: null }));
+    if (r) setStarts(r.flows.map((f) => f.start));
+  };
+  const addFlowFor = (frame: string) =>
+    editFlows((flows) => {
+      let n = 1;
+      while (flows.some((f) => f.name === `Flow ${n}`)) n++;
+      return [...flows, { id: `flow-${Date.now().toString(36)}${(counter++).toString(36)}`, name: `Flow ${n}`, start: frame }];
+    });
+  const removeFlow = (id: string) => editFlows((flows) => flows.filter((f) => f.id !== id));
+
+  const pillFrame =
+    selection.length === 1 && topFrames.includes(selection[0]) && !starts.includes(selection[0])
+      ? bounds.find((b) => b.id === selection[0])
+      : undefined;
+  const pill = pillFrame ? worldToScreenRect(viewport, pillFrame) : null;
+
   return (
     <svg ref={svg} data-testid="prototype-overlay" className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden">
       {data.flows.map((f) => {
         const r = worldToScreenRect(viewport, f);
         return (
-          <text key={f.id} data-testid="flow-tag" x={r.x} y={r.y - 6} fill={BLUE} fontSize={12} fontWeight={600}>
-            {`▷ ${f.name}`}
-          </text>
+          <g key={f.id} data-testid="flow-tag">
+            <text x={r.x} y={r.y - 6} fill={BLUE} fontSize={12} fontWeight={600}>
+              {`▷ ${f.name}`}
+            </text>
+            <g
+              role="button"
+              aria-label="Remove flow"
+              data-testid="flow-remove"
+              transform={`translate(${r.x + f.name.length * 7 + 38}, ${r.y - 10})`}
+              style={{ pointerEvents: "all", cursor: "pointer" }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => void removeFlow(f.id)}
+            >
+              <circle r={7} fill={BLUE} />
+              <path d="M -2.5 -2.5 L 2.5 2.5 M 2.5 -2.5 L -2.5 2.5" stroke="#fff" strokeWidth={1.5} strokeLinecap="round" />
+            </g>
+          </g>
         );
       })}
       {data.nodes.flatMap((n) => {
@@ -200,6 +245,22 @@ export function PrototypeOverlay() {
           <g stroke="none">
             <Head x={linking.x} y={linking.y} />
           </g>
+        </g>
+      )}
+      {pill && pillFrame && (
+        <g
+          role="button"
+          aria-label="Set as flow starting point"
+          data-testid="set-flow-start"
+          transform={`translate(${pill.x}, ${pill.y - 28})`}
+          style={{ pointerEvents: "all", cursor: "pointer" }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => void addFlowFor(pillFrame.id)}
+        >
+          <rect width={172} height={22} rx={11} fill={BLUE} />
+          <text x={86} y={15} textAnchor="middle" fill="#fff" fontSize={11} fontWeight={600}>
+            {"▷ Set as flow starting point"}
+          </text>
         </g>
       )}
       {handle && (

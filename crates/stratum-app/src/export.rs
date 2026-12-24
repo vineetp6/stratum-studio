@@ -72,6 +72,17 @@ pub fn export_graph_image(
     std::fs::write(path, bytes).map_err(failed)
 }
 
+/// Fails with the startup GPU error, if the renderer reported one.
+pub(crate) fn ensure_gpu(app: &tauri::AppHandle) -> CommandResult<()> {
+    if let Some(render) = app.try_state::<crate::render::RenderState>() {
+        let err = render.gpu_error.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(e) = err {
+            return Err(failed(format!("GPU unavailable: {}", e.message)));
+        }
+    }
+    Ok(())
+}
+
 /// Exports the selection-independent `node_ids` (or the whole page) as a PNG or JPEG file.
 /// Fails if no GPU is available.
 #[tauri::command]
@@ -85,12 +96,7 @@ pub fn export_image(
     quality: Option<u8>,
     node_ids: Option<Vec<String>>,
 ) -> CommandResult<()> {
-    if let Some(render) = app.try_state::<crate::render::RenderState>() {
-        let err = render.gpu_error.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if let Some(e) = err {
-            return Err(failed(format!("GPU unavailable: {}", e.message)));
-        }
-    }
+    ensure_gpu(&app)?;
     let (graph, blobs) = {
         let guard = lock_session(&state);
         let session = guard.as_ref().ok_or_else(|| failed("no document is open"))?;

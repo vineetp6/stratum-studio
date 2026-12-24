@@ -4,6 +4,7 @@ pub mod blob;
 pub mod document;
 pub mod gesture;
 pub mod history;
+pub mod layout_tools;
 pub mod paged;
 pub mod scene;
 pub mod serializer;

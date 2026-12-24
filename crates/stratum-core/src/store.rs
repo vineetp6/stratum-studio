@@ -26,6 +26,7 @@ use crate::vector::{PathCmd, VectorPath};
 use crate::scene::{
     Action, Device, Direction, Easing, Flow, Interaction, NodeData, NodeId, NodeKind, Op, PageSettings, Paint, PropPatch,
     PrototypeSettings, Rgba, SceneGraph, Stroke, TextAlign, TextProps, Transition, TransitionKind, Trigger,
+    check_styles_shape, check_variables_shape, ColorStyle, Mode, Styles, TextStyle, VarCollection, VarKind, VarValue, Variable, Variables,
 };
 
 /// Highest schema version this build can read and write.
@@ -197,6 +198,7 @@ fn kind_name(k: NodeKind) -> &'static str {
         NodeKind::Polygon => "polygon",
         NodeKind::Star => "star",
         NodeKind::Vector => "vector",
+        NodeKind::Instance => "instance",
     }
 }
 
@@ -211,6 +213,7 @@ pub(crate) fn kind_from_name(s: &str) -> Result<NodeKind, StoreError> {
         "polygon" => NodeKind::Polygon,
         "star" => NodeKind::Star,
         "vector" => NodeKind::Vector,
+        "instance" => NodeKind::Instance,
         other => return corrupt(format!("unknown node kind {other:?}")),
     })
 }
@@ -420,6 +423,137 @@ fn prototype_from_json(v: &Value) -> Result<PrototypeSettings, StoreError> {
     })
 }
 
+fn styles_to_json(s: &Styles) -> Value {
+    json!({
+        "colors": s.colors.iter().map(|c| json!({
+            "id": c.id, "name": c.name, "r": c.color.r, "g": c.color.g, "b": c.color.b, "a": c.color.a,
+        })).collect::<Vec<_>>(),
+        "texts": s.texts.iter().map(|t| {
+            let mut v = text_to_json(&TextProps {
+                string: String::new(), family: t.family.clone(), size: t.size, weight: t.weight,
+                line_height: t.line_height, letter_spacing: t.letter_spacing, align: t.align, auto_width: false,
+            });
+            v["id"] = json!(t.id);
+            v["name"] = json!(t.name);
+            v
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// Decodes and validates styles, so a damaged store cannot put invalid styles in the graph.
+fn styles_from_json(v: &Value) -> Result<Styles, StoreError> {
+    let styles = Styles {
+        colors: match v.get("colors") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(_) => vec_from_json(v, "colors", |c| {
+                Ok(ColorStyle {
+                    id: str_of(c, "id")?.to_string(),
+                    name: str_of(c, "name")?.to_string(),
+                    color: Rgba { r: f64_of(c, "r")?, g: f64_of(c, "g")?, b: f64_of(c, "b")?, a: f64_of(c, "a")? },
+                })
+            })?,
+        },
+        texts: match v.get("texts") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(_) => vec_from_json(v, "texts", |t| {
+                let p = text_from_json(&{
+                    let mut t = t.clone();
+                    t["string"] = json!("");
+                    t
+                })?;
+                Ok(TextStyle {
+                    id: str_of(t, "id")?.to_string(),
+                    name: str_of(t, "name")?.to_string(),
+                    family: p.family,
+                    size: p.size,
+                    weight: p.weight,
+                    line_height: p.line_height,
+                    letter_spacing: p.letter_spacing,
+                    align: p.align,
+                })
+            })?,
+        },
+    };
+    check_styles_shape(&styles).map_err(|e| StoreError::Corrupt(format!("invalid stored styles: {e}")))?;
+    Ok(styles)
+}
+
+fn variables_to_json(v: &Variables) -> Value {
+    json!({
+        "collections": v.collections.iter().map(|c| json!({
+            "id": c.id,
+            "name": c.name,
+            "active_mode": c.active_mode,
+            "modes": c.modes.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect::<Vec<_>>(),
+            "variables": c.variables.iter().map(|var| json!({
+                "id": var.id,
+                "name": var.name,
+                "kind": var.kind.name(),
+                "values": var.values.iter().map(|(k, val)| (k.clone(), match val {
+                    VarValue::Color(c) => json!({ "r": c.r, "g": c.g, "b": c.b, "a": c.a }),
+                    VarValue::Number(n) => json!(n),
+                    VarValue::Str(s) => json!(s),
+                    VarValue::Bool(b) => json!(b),
+                })).collect::<serde_json::Map<String, Value>>(),
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// Decodes and validates variables, so a damaged store cannot put invalid variables in the graph.
+fn variables_from_json(v: &Value) -> Result<Variables, StoreError> {
+    let collections = match v.get("collections") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(_) => vec_from_json(v, "collections", |c| {
+            let modes = vec_from_json(c, "modes", |m| Ok(Mode { id: str_of(m, "id")?.to_string(), name: str_of(m, "name")?.to_string() }))?;
+            let variables = vec_from_json(c, "variables", |var| {
+                let kind = VarKind::from_name(str_of(var, "kind")?)
+                    .ok_or_else(|| StoreError::Corrupt("unknown stored variable type".into()))?;
+                let Some(Value::Object(raw)) = var.get("values") else {
+                    return corrupt("\"values\" is not an object");
+                };
+                let mut values = std::collections::BTreeMap::new();
+                for (mode, jv) in raw {
+                    let val = match kind {
+                        VarKind::Color => VarValue::Color(Rgba { r: f64_of(jv, "r")?, g: f64_of(jv, "g")?, b: f64_of(jv, "b")?, a: f64_of(jv, "a")? }),
+                        VarKind::Number => VarValue::Number(jv.as_f64().ok_or_else(|| StoreError::Corrupt("variable value is not a number".into()))?),
+                        VarKind::String => VarValue::Str(jv.as_str().ok_or_else(|| StoreError::Corrupt("variable value is not a string".into()))?.to_string()),
+                        VarKind::Boolean => VarValue::Bool(jv.as_bool().ok_or_else(|| StoreError::Corrupt("variable value is not a boolean".into()))?),
+                    };
+                    values.insert(mode.clone(), val);
+                }
+                Ok(Variable { id: str_of(var, "id")?.to_string(), name: str_of(var, "name")?.to_string(), kind, values })
+            })?;
+            Ok(VarCollection {
+                id: str_of(c, "id")?.to_string(),
+                name: str_of(c, "name")?.to_string(),
+                modes,
+                active_mode: str_of(c, "active_mode")?.to_string(),
+                variables,
+            })
+        })?,
+    };
+    let vars = Variables { collections };
+    check_variables_shape(&vars).map_err(|e| StoreError::Corrupt(format!("invalid stored variables: {e}")))?;
+    Ok(vars)
+}
+
+fn opt_str_from(v: &Value, key: &str) -> Result<Option<String>, StoreError> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => corrupt(format!("{key:?} is not a string")),
+    }
+}
+
+/// `None` when the key is absent, `Some(None)` when it is null.
+fn opt_opt_str_from(v: &Value, key: &str) -> Result<Option<Option<String>>, StoreError> {
+    match v.get(key) {
+        None => Ok(None),
+        Some(_) => opt_str_from(v, key).map(Some),
+    }
+}
+
 fn pt_json(p: (f64, f64)) -> Value {
     json!([p.0, p.1])
 }
@@ -500,7 +634,70 @@ fn props_to_json(d: &NodeData) -> Value {
     if d.prototype != PrototypeSettings::default() {
         v["prototype"] = prototype_to_json(&d.prototype);
     }
+    // Component data is optional, so older stores and ordinary nodes carry none.
+    if d.is_component {
+        v["is_component"] = json!(true);
+    }
+    if let Some(c) = d.component {
+        v["component"] = json!(id_to_hex(c));
+    }
+    if let Some(s) = d.source {
+        v["source"] = json!(id_to_hex(s));
+    }
+    if !d.overrides.is_empty() {
+        v["overrides"] = json!(d.overrides);
+    }
+    // Style data is optional, so older stores and ordinary nodes carry none.
+    if d.styles != Styles::default() {
+        v["styles"] = styles_to_json(&d.styles);
+    }
+    if d.variables != Variables::default() {
+        v["variables"] = variables_to_json(&d.variables);
+    }
+    if let Some(s) = &d.fill_style {
+        v["fill_style"] = json!(s);
+    }
+    if let Some(s) = &d.stroke_style {
+        v["stroke_style"] = json!(s);
+    }
+    if let Some(s) = &d.text_style {
+        v["text_style"] = json!(s);
+    }
+    if !d.bindings.is_empty() {
+        v["bindings"] = json!(d.bindings);
+    }
     v
+}
+
+fn opt_id_from(v: &Value, key: &str) -> Result<Option<NodeId>, StoreError> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(x) => id_from_value(x).map(Some),
+    }
+}
+
+fn overrides_from(v: &Value) -> Result<Option<Vec<String>>, StoreError> {
+    match v.get("overrides") {
+        None => Ok(None),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|s| s.as_str().map(str::to_string).ok_or_else(|| StoreError::Corrupt("override is not a string".into())))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        Some(_) => corrupt("overrides is not an array"),
+    }
+}
+
+fn bindings_from(v: &Value) -> Result<Option<std::collections::BTreeMap<String, String>>, StoreError> {
+    match v.get("bindings") {
+        None => Ok(None),
+        Some(Value::Object(o)) => o
+            .iter()
+            .map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string())).ok_or_else(|| StoreError::Corrupt("binding is not a string".into())))
+            .collect::<Result<_, _>>()
+            .map(Some),
+        Some(_) => corrupt("bindings is not an object"),
+    }
 }
 
 fn node_from_parts(
@@ -547,6 +744,16 @@ fn node_from_parts(
             Some(_) => vec_from_json(props, "interactions", interaction_from_json)?,
         },
         prototype: props.get("prototype").map(prototype_from_json).transpose()?.unwrap_or_default(),
+        is_component: props.get("is_component").and_then(Value::as_bool).unwrap_or(false),
+        component: opt_id_from(props, "component")?,
+        source: opt_id_from(props, "source")?,
+        overrides: overrides_from(props)?.unwrap_or_default(),
+        styles: props.get("styles").map(styles_from_json).transpose()?.unwrap_or_default(),
+        variables: props.get("variables").map(variables_from_json).transpose()?.unwrap_or_default(),
+        fill_style: opt_str_from(props, "fill_style")?,
+        stroke_style: opt_str_from(props, "stroke_style")?,
+        text_style: opt_str_from(props, "text_style")?,
+        bindings: bindings_from(props)?.unwrap_or_default(),
     })
 }
 
@@ -587,12 +794,23 @@ fn patch_to_json(p: &PropPatch) -> Value {
     if let Some(v) = p.corner_radius { m.insert("corner_radius".into(), json!(v)); }
     if let Some(v) = p.point_count { m.insert("point_count".into(), json!(v)); }
     if let Some(v) = p.inner_ratio { m.insert("inner_ratio".into(), json!(v)); }
+    if let Some(v) = p.flip { m.insert("flip".into(), json!(v)); }
     if let Some(v) = &p.path { m.insert("path".into(), path_to_json(v)); }
     if let Some(v) = &p.page { m.insert("page".into(), page_to_json(v)); }
     if let Some(v) = &p.interactions {
         m.insert("interactions".into(), Value::Array(v.iter().map(interaction_to_json).collect()));
     }
     if let Some(v) = &p.prototype { m.insert("prototype".into(), prototype_to_json(v)); }
+    if let Some(v) = p.is_component { m.insert("is_component".into(), json!(v)); }
+    if let Some(v) = p.component { m.insert("component".into(), v.map_or(Value::Null, |c| json!(id_to_hex(c)))); }
+    if let Some(v) = p.source { m.insert("source".into(), v.map_or(Value::Null, |c| json!(id_to_hex(c)))); }
+    if let Some(v) = &p.overrides { m.insert("overrides".into(), json!(v)); }
+    if let Some(v) = &p.styles { m.insert("styles".into(), styles_to_json(v)); }
+    if let Some(v) = &p.variables { m.insert("variables".into(), variables_to_json(v)); }
+    if let Some(v) = &p.fill_style { m.insert("fill_style".into(), json!(v)); }
+    if let Some(v) = &p.stroke_style { m.insert("stroke_style".into(), json!(v)); }
+    if let Some(v) = &p.text_style { m.insert("text_style".into(), json!(v)); }
+    if let Some(v) = &p.bindings { m.insert("bindings".into(), json!(v)); }
     if let Some(v) = &p.text {
         m.insert("text".into(), v.as_ref().map_or(Value::Null, text_to_json));
     }
@@ -616,10 +834,29 @@ fn patch_from_json(v: &Value) -> Result<PropPatch, StoreError> {
         corner_radius: opt_f64("corner_radius")?,
         point_count: v.get("point_count").and_then(Value::as_u64).map(|n| n as u32),
         inner_ratio: opt_f64("inner_ratio")?,
+        flip: opt_bool("flip")?,
         path: v.get("path").map(path_from_json).transpose()?,
         page: v.get("page").map(page_from_json),
         interactions: v.get("interactions").map(|_| vec_from_json(v, "interactions", interaction_from_json)).transpose()?,
         prototype: v.get("prototype").map(prototype_from_json).transpose()?,
+        is_component: opt_bool("is_component")?,
+        component: match v.get("component") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(x) => Some(Some(id_from_value(x)?)),
+        },
+        source: match v.get("source") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(x) => Some(Some(id_from_value(x)?)),
+        },
+        overrides: overrides_from(v)?,
+        styles: v.get("styles").map(styles_from_json).transpose()?,
+        variables: v.get("variables").map(variables_from_json).transpose()?,
+        fill_style: opt_opt_str_from(v, "fill_style")?,
+        stroke_style: opt_opt_str_from(v, "stroke_style")?,
+        text_style: opt_opt_str_from(v, "text_style")?,
+        bindings: bindings_from(v)?,
         text: match v.get("text") {
             None => None,
             Some(Value::Null) => Some(None),
@@ -1049,6 +1286,8 @@ impl Store {
         let mut by_parent: HashMap<NodeId, Vec<NodeData>> = HashMap::new();
         let mut page = PageSettings::default();
         let mut prototype = PrototypeSettings::default();
+        let mut styles = Styles::default();
+        let mut variables = Variables::default();
         while let Some(r) = rows.next()? {
             let id = id_from_blob(&r.get::<_, Vec<u8>>(0)?)?;
             let Some(parent) = r.get::<_, Option<Vec<u8>>>(1)? else {
@@ -1058,6 +1297,8 @@ impl Store {
                         .map_err(|e| StoreError::Corrupt(e.to_string()))?;
                     page = props.get("page").map(page_from_json).unwrap_or_default();
                     prototype = props.get("prototype").map(prototype_from_json).transpose()?.unwrap_or_default();
+                    styles = props.get("styles").map(styles_from_json).transpose()?.unwrap_or_default();
+                    variables = props.get("variables").map(variables_from_json).transpose()?.unwrap_or_default();
                 }
                 continue;
             };
@@ -1079,6 +1320,16 @@ impl Store {
             graph
                 .apply(Op::SetProps { id: root, props: PropPatch { prototype: Some(prototype), ..Default::default() } })
                 .map_err(|e| StoreError::Corrupt(format!("invalid stored prototype settings: {e:?}")))?;
+        }
+        if styles != Styles::default() {
+            graph
+                .apply(Op::SetProps { id: root, props: PropPatch { styles: Some(styles), ..Default::default() } })
+                .map_err(|e| StoreError::Corrupt(format!("invalid stored styles: {e:?}")))?;
+        }
+        if variables != Variables::default() {
+            graph
+                .apply(Op::SetProps { id: root, props: PropPatch { variables: Some(variables), ..Default::default() } })
+                .map_err(|e| StoreError::Corrupt(format!("invalid stored variables: {e:?}")))?;
         }
         let mut queue = VecDeque::from([root]);
         while let Some(pid) = queue.pop_front() {
@@ -1506,4 +1757,198 @@ mod tests {
         ]);
         assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
     }
-}
+
+    #[test]
+    fn components_persist_and_old_rows_load_without_them() {
+        use crate::scene::{create_instance_ops, detach_ops};
+        let db = TempDb::new();
+        let mut g = SceneGraph::new(NodeId(0));
+        let mut main = NodeData::new(NodeId(1), NodeKind::Frame, 0.0, 0.0, 50.0, 50.0);
+        main.is_component = true;
+        {
+            let s = Store::open(&db.0).unwrap();
+            s.init_document(&g).unwrap();
+            commit(&s, &mut g, Op::Create { node: main, parent: NodeId(0), index: 0 });
+            commit(&s, &mut g, Op::Create { node: NodeData::new(NodeId(2), NodeKind::Rectangle, 0.0, 0.0, 5.0, 5.0), parent: NodeId(1), index: 0 });
+            let mut n = 100u128;
+            let (ops, inst) = create_instance_ops(&g, NodeId(1), NodeId(0), 1, (80.0, 0.0), || {
+                n += 1;
+                NodeId(n)
+            })
+            .unwrap();
+            commit(&s, &mut g, Op::Batch(ops));
+            let copy = g.children(inst)[0];
+            commit(&s, &mut g, Op::SetProps { id: copy, props: PropPatch { opacity: Some(0.4), ..Default::default() } });
+            // Detach and undo go through the patch encoding.
+            let detach = Op::Batch(detach_ops(&g, inst));
+            assert_eq!(decode_op(&encode_op(&detach)).unwrap(), detach);
+            wait_pending_zero(&s, Duration::from_millis(500));
+        }
+        let s = Store::open(&db.0).unwrap();
+        let back = s.load_graph().unwrap().unwrap();
+        assert_eq!(back, g);
+        let inst = back.instances_of(NodeId(1))[0];
+        let copy = back.children(inst)[0];
+        assert_eq!(back.get(copy).unwrap().source, Some(NodeId(2)));
+        assert_eq!(back.get(copy).unwrap().overrides, vec!["opacity".to_string()]);
+        // Stores written before components existed carry none of the keys.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_remove(props, '$.is_component', '$.component', '$.source', '$.overrides') WHERE kind != 'instance'", []).unwrap());
+        let old = s.load_graph().unwrap().unwrap();
+        assert!(!old.get(NodeId(1)).unwrap().is_component);
+        assert_eq!(old.get(NodeId(2)).unwrap().source, None);
+    }
+
+    #[test]
+    fn styles_persist_and_old_rows_load_without_them() {
+        use crate::scene::{ColorStyle, TextStyle};
+        let db = TempDb::new();
+        let mut g = SceneGraph::new(NodeId(0));
+        let styles = Styles {
+            colors: vec![ColorStyle { id: "c1".into(), name: "Brand".into(), color: Rgba { r: 0.1, g: 0.2, b: 0.3, a: 0.5 } }],
+            texts: vec![TextStyle {
+                id: "t1".into(),
+                name: "Body".into(),
+                family: "Noto Sans".into(),
+                size: 14.0,
+                weight: 500,
+                line_height: 1.5,
+                letter_spacing: 0.25,
+                align: TextAlign::Center,
+            }],
+        };
+        let mut text = NodeData::new(NodeId(2), NodeKind::Text, 0.0, 0.0, 50.0, 20.0);
+        text.text = Some(TextProps {
+            string: "x".into(),
+            family: "Noto Sans".into(),
+            size: 14.0,
+            weight: 500,
+            line_height: 1.5,
+            letter_spacing: 0.25,
+            align: TextAlign::Center,
+            auto_width: false,
+        });
+        let set = |id: u128, props: PropPatch| Op::SetProps { id: NodeId(id), props };
+        {
+            let s = Store::open(&db.0).unwrap();
+            s.init_document(&g).unwrap();
+            commit(&s, &mut g, Op::Create { node: NodeData::new(NodeId(1), NodeKind::Rectangle, 0.0, 0.0, 5.0, 5.0), parent: NodeId(0), index: 0 });
+            commit(&s, &mut g, Op::Create { node: text, parent: NodeId(0), index: 1 });
+            commit(&s, &mut g, set(0, PropPatch { styles: Some(styles.clone()), ..Default::default() }));
+            let p = PropPatch { fill_style: Some(Some("c1".into())), stroke_style: Some(Some("c1".into())), ..Default::default() };
+            commit(&s, &mut g, set(1, p));
+            commit(&s, &mut g, set(2, PropPatch { text_style: Some(Some("t1".into())), ..Default::default() }));
+            wait_pending_zero(&s, Duration::from_millis(500));
+        }
+        let s = Store::open(&db.0).unwrap();
+        let back = s.load_graph().unwrap().unwrap();
+        assert_eq!(back, g);
+        assert_eq!(back.styles(), &styles);
+        assert_eq!(back.get(NodeId(1)).unwrap().fill_style.as_deref(), Some("c1"));
+        assert_eq!(back.get(NodeId(2)).unwrap().text_style.as_deref(), Some("t1"));
+        // History patches round-trip, including a detach.
+        let op = Op::Batch(vec![
+            set(1, PropPatch { fill_style: Some(None), ..Default::default() }),
+            set(0, PropPatch { styles: Some(styles), ..Default::default() }),
+        ]);
+        assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
+        // Stores written before styles existed carry none of the keys.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_remove(props, '$.styles', '$.fill_style', '$.stroke_style', '$.text_style')", []).unwrap());
+        let old = s.load_graph().unwrap().unwrap();
+        assert_eq!(old.styles(), &Styles::default());
+        assert_eq!(old.get(NodeId(1)).unwrap().fill_style, None);
+        // A reference to a style that is gone is corrupt.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_set(props, '$.fill_style', 'gone') WHERE kind = 'rectangle'", []).unwrap());
+        assert!(s.load_graph().is_err());
+    }
+
+    #[test]
+    fn variables_persist_and_old_rows_load_without_them() {
+        let db = TempDb::new();
+        let mut g = SceneGraph::new(NodeId(0));
+        let set = |id: u128, props: PropPatch| Op::SetProps { id: NodeId(id), props };
+        let two = |a: f64, b: f64| [("m1".to_string(), VarValue::Number(a)), ("m2".to_string(), VarValue::Number(b))].into_iter().collect();
+        let colour = [
+            ("m1".to_string(), VarValue::Color(Rgba { r: 0.1, g: 0.2, b: 0.3, a: 0.5 })),
+            ("m2".to_string(), VarValue::Color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })),
+        ]
+        .into_iter()
+        .collect();
+        let vars = Variables {
+            collections: vec![VarCollection {
+                id: "col".into(),
+                name: "Theme".into(),
+                modes: vec![Mode { id: "m1".into(), name: "Light".into() }, Mode { id: "m2".into(), name: "Dark".into() }],
+                active_mode: "m2".into(),
+                variables: vec![
+                    Variable { id: "v1".into(), name: "bg".into(), kind: VarKind::Color, values: colour },
+                    Variable { id: "v2".into(), name: "gap".into(), kind: VarKind::Number, values: two(4.0, 8.0) },
+                    Variable {
+                        id: "v3".into(),
+                        name: "on".into(),
+                        kind: VarKind::Boolean,
+                        values: [("m1".to_string(), VarValue::Bool(true)), ("m2".to_string(), VarValue::Bool(false))].into_iter().collect(),
+                    },
+                    Variable {
+                        id: "v4".into(),
+                        name: "label".into(),
+                        kind: VarKind::String,
+                        values: [("m1".to_string(), VarValue::Str("a".into())), ("m2".to_string(), VarValue::Str("b".into()))].into_iter().collect(),
+                    },
+                ],
+            }],
+        };
+        {
+            let s = Store::open(&db.0).unwrap();
+            s.init_document(&g).unwrap();
+            commit(&s, &mut g, set(0, PropPatch { variables: Some(vars.clone()), ..Default::default() }));
+            wait_pending_zero(&s, Duration::from_millis(500));
+        }
+        let s = Store::open(&db.0).unwrap();
+        let back = s.load_graph().unwrap().unwrap();
+        assert_eq!(back, g);
+        assert_eq!(back.variables(), &vars);
+        // History patches round-trip.
+        let op = Op::Batch(vec![set(0, PropPatch { variables: Some(vars), ..Default::default() })]);
+        assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
+        // A stored value of the wrong type is corrupt.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_set(props, '$.variables.collections[0].active_mode', 'gone') WHERE parent IS NULL", []).unwrap());
+        assert!(s.load_graph().is_err());
+        // Stores written before variables existed carry no key.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_remove(props, '$.variables')", []).unwrap());
+        assert_eq!(s.load_graph().unwrap().unwrap().variables(), &Variables::default());
+    }
+
+    #[test]
+    fn bindings_persist_and_old_rows_load_without_them() {
+        let db = TempDb::new();
+        let mut g = SceneGraph::new(NodeId(0));
+        let set = |id: u128, props: PropPatch| Op::SetProps { id: NodeId(id), props };
+        let var = |id: &str, name: &str, kind: VarKind, v: VarValue| Variable { id: id.into(), name: name.into(), kind, values: [("m1".to_string(), v)].into_iter().collect() };
+        let vars = Variables {
+            collections: vec![VarCollection {
+                id: "col".into(),
+                name: "T".into(),
+                modes: vec![Mode { id: "m1".into(), name: "Light".into() }],
+                active_mode: "m1".into(),
+                variables: vec![var("v1", "bg", VarKind::Color, VarValue::Color(Rgba { r: 0.1, g: 0.2, b: 0.3, a: 1.0 })), var("v2", "o", VarKind::Number, VarValue::Number(0.5))],
+            }],
+        };
+        let bindings: std::collections::BTreeMap<String, String> = [("fill".to_string(), "v1".to_string()), ("opacity".to_string(), "v2".to_string())].into_iter().collect();
+        {
+            let s = Store::open(&db.0).unwrap();
+            s.init_document(&g).unwrap();
+            commit(&s, &mut g, set(0, PropPatch { variables: Some(vars), ..Default::default() }));
+            commit(&s, &mut g, Op::Create { node: NodeData::new(NodeId(1), NodeKind::Rectangle, 0.0, 0.0, 5.0, 5.0), parent: NodeId(0), index: 0 });
+            commit(&s, &mut g, set(1, PropPatch { bindings: Some(bindings.clone()), ..Default::default() }));
+            wait_pending_zero(&s, Duration::from_millis(500));
+        }
+        let s = Store::open(&db.0).unwrap();
+        let back = s.load_graph().unwrap().unwrap();
+        assert_eq!(back, g);
+        assert_eq!(back.get(NodeId(1)).unwrap().bindings, bindings);
+        let op = Op::Batch(vec![set(1, PropPatch { bindings: Some(bindings), ..Default::default() }), set(1, PropPatch { bindings: Some(Default::default()), ..Default::default() })]);
+        assert_eq!(decode_op(&encode_op(&op)).unwrap(), op);
+        // Stores written before bindings existed carry no key.
+        s.with_connection(|c| c.execute("UPDATE nodes SET props = json_remove(props, '$.bindings')", []).unwrap());
+        assert!(s.load_graph().unwrap().unwrap().get(NodeId(1)).unwrap().bindings.is_empty());
+    }}

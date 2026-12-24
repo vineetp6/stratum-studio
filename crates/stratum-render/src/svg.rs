@@ -294,7 +294,7 @@ impl Writer<'_> {
         }
         let children: Vec<NodeId> = self.graph.children(id).to_vec();
         let opacity = alpha(n.opacity);
-        let grouped = opacity < 1.0 || n.kind == NodeKind::Frame || !children.is_empty();
+        let grouped = opacity < 1.0 || n.kind.is_container() || !children.is_empty();
         if grouped {
             let op = if opacity < 1.0 { format!(" opacity=\"{}\"", num(opacity)) } else { String::new() };
             let _ = writeln!(self.body, "<g{op}>");
@@ -319,7 +319,7 @@ impl Writer<'_> {
                 self.paint_geom(&n, b, &g, true, false);
             }
         }
-        if n.kind == NodeKind::Frame && !children.is_empty() {
+        if n.kind.is_container() && !children.is_empty() {
             let clip = self.fresh("clip");
             let r = Geom::Rect { x: b.0, y: b.1, w: b.2, h: b.3, r: radius };
             let _ = writeln!(self.body, "<clipPath id=\"{clip}\">{}</clipPath>", r.element(""));

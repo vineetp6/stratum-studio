@@ -5,10 +5,10 @@ import type { NodeProps } from "./bindings";
 import { useViewStore } from "./viewStore";
 
 const ok = { status: "ok", data: null } as const;
-const m = vi.hoisted(() => ({ getNodeProps: vi.fn(), setProps: vi.fn() }));
+const m = vi.hoisted(() => ({ getNodeProps: vi.fn(), setProps: vi.fn(), getStyles: vi.fn(), detachStyle: vi.fn(), applyStyle: vi.fn() }));
 
 vi.mock("./bindings", () => ({
-  commands: { getNodeProps: m.getNodeProps, setProps: m.setProps },
+  commands: m,
   events: { sceneChanged: { listen: () => Promise.resolve(() => {}) } },
 }));
 
@@ -28,6 +28,10 @@ const props = (id: string, over: Partial<NodeProps> = {}): NodeProps => ({
   fills: [{ kind: "solid", color: "#ff0000ff", hash: null }],
   strokes: [],
   text: null,
+  fill_style: null,
+  stroke_style: null,
+  text_style: null,
+  bindings: {},
   ...over,
 });
 
@@ -39,10 +43,27 @@ const select = (nodes: NodeProps[]) => {
 beforeEach(() => {
   m.getNodeProps.mockReset();
   m.setProps.mockReset();
+  m.getStyles.mockReset().mockResolvedValue({ colors: [], texts: [] });
   m.setProps.mockResolvedValue(ok);
   useViewStore.setState({ selection: [] });
 });
 afterEach(cleanup);
+
+describe("Inspector styles", () => {
+  it("shows the applied fill style with a detach button, and applies a style from the popover", async () => {
+    m.getStyles.mockResolvedValue({ colors: [{ id: "s1", name: "Brand", color: "#ff0000ff" }], texts: [] });
+    m.detachStyle.mockResolvedValue(ok);
+    m.applyStyle.mockResolvedValue(ok);
+    select([props("a", { fill_style: "s1" })]);
+    render(<Inspector />);
+    expect((await screen.findByTestId("fill-style")).textContent).toContain("Brand");
+    fireEvent.click(screen.getByLabelText("Detach fill style"));
+    expect(m.detachStyle).toHaveBeenCalledWith(["a"], "fill");
+    fireEvent.click(screen.getByLabelText("Fill style"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Brand/ }));
+    expect(m.applyStyle).toHaveBeenCalledWith(["a"], "s1", "fill");
+  });
+});
 
 describe("Inspector", () => {
   it("shows an empty state without selection", () => {

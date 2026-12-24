@@ -46,6 +46,7 @@ const node = (id: string, parent: string, index: number, depth: number, over: Pa
   visible: true,
   locked: false,
   is_container: false,
+  is_component: false,
   child_count: 0,
   ...over,
 });

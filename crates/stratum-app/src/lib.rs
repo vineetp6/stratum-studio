@@ -1,17 +1,23 @@
 //! Stratum Studio desktop shell (Tauri v2).
 
+pub mod bindings;
 pub mod commands;
+pub mod components;
+pub mod content_tools;
 pub mod editing;
 pub mod events;
 pub mod export;
 pub mod inspector;
 pub mod layers;
+pub mod layout_cmds;
 pub mod menu;
 pub mod page;
 pub mod player;
 pub mod prototype;
 pub mod render;
+pub mod styles;
 pub mod text;
+pub mod variables;
 
 use specta_typescript::Typescript;
 use tauri_specta::{collect_commands, collect_events, Builder};
@@ -44,6 +50,35 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::set_canvas_size,
             commands::take_frame,
             commands::import_image,
+            components::create_component,
+            components::create_instance,
+            components::update_instances,
+            components::detach_instance,
+            components::list_components,
+            components::go_to_main,
+            styles::get_styles,
+            styles::create_color_style,
+            styles::create_text_style,
+            styles::update_color_style,
+            styles::update_text_style,
+            styles::rename_style,
+            styles::delete_style,
+            styles::apply_style,
+            styles::detach_style,
+            variables::get_variables,
+            variables::create_collection,
+            variables::rename_collection,
+            variables::delete_collection,
+            variables::add_mode,
+            variables::rename_mode,
+            variables::delete_mode,
+            variables::set_active_mode,
+            variables::create_variable,
+            variables::rename_variable,
+            variables::delete_variable,
+            variables::set_variable_value,
+            bindings::bind_variable,
+            bindings::unbind_variable,
             export::export_image,
             export::export_svg_file,
             export::export_pdf_file,
@@ -53,6 +88,15 @@ pub fn builder() -> Builder<tauri::Wry> {
             layers::get_selection,
             layers::set_selection,
             layers::select_at,
+            layout_cmds::align_selection,
+            layout_cmds::distribute_selection,
+            layout_cmds::flip_selection,
+            layout_cmds::tidy_up_selection,
+            content_tools::rename_layers,
+            content_tools::group_selection,
+            content_tools::ungroup_selection,
+            content_tools::fill_placeholder_text,
+            content_tools::export_all_frames,
             inspector::get_node_props,
             inspector::selected_props,
             page::get_page_settings,

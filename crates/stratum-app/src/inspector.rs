@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 use specta::Type;
-use stratum_core::scene::{NodeData, NodeKind, Paint, Rgba, Stroke, TextAlign};
+use stratum_core::scene::{NodeData, NodeKind, Paint, Rgba, Stroke, TextAlign, Variables};
 use tauri::State;
 
 use crate::commands::{failed, format_id, lock_selection, lock_session, parse_id, AppState, CommandResult, NodeIdString};
@@ -39,6 +39,13 @@ pub struct TextStyleInfo {
     pub text_align: String,
 }
 
+/// The variable a node property is bound to.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct BindingInfo {
+    pub variable_id: String,
+    pub name: String,
+}
+
 /// The Inspector-visible properties of one node.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct NodeProps {
@@ -58,6 +65,15 @@ pub struct NodeProps {
     pub strokes: Vec<StrokeInfo>,
     /// Present for text nodes.
     pub text: Option<TextStyleInfo>,
+    /// Id of the colour style the first fill follows.
+    pub fill_style: Option<String>,
+    /// Id of the colour style the first stroke follows.
+    pub stroke_style: Option<String>,
+    /// Id of the text style a text node follows.
+    pub text_style: Option<String>,
+    /// Bound properties (`fill`, `stroke`, `opacity`, `corner_radius`, `width`, `height`,
+    /// `visible`, `text`) and the variable each follows.
+    pub bindings: std::collections::BTreeMap<String, BindingInfo>,
 }
 
 fn channel(v: f64) -> u8 {
@@ -75,7 +91,7 @@ fn paint_info(p: &Paint) -> PaintInfo {
     }
 }
 
-pub fn node_props(d: &NodeData) -> NodeProps {
+pub fn node_props(d: &NodeData, vars: &Variables) -> NodeProps {
     NodeProps {
         id: format_id(d.id),
         kind: match d.kind {
@@ -88,6 +104,7 @@ pub fn node_props(d: &NodeData) -> NodeProps {
         NodeKind::Polygon => "polygon",
         NodeKind::Star => "star",
         NodeKind::Vector => "vector",
+        NodeKind::Instance => "instance",
         }
         .into(),
         x: d.x,
@@ -113,6 +130,14 @@ pub fn node_props(d: &NodeData) -> NodeProps {
             }
             .into(),
         }),
+        fill_style: d.fill_style.clone(),
+        stroke_style: d.stroke_style.clone(),
+        text_style: d.text_style.clone(),
+        bindings: d
+            .bindings
+            .iter()
+            .filter_map(|(p, id)| vars.find_variable(id).map(|(_, v)| (p.clone(), BindingInfo { variable_id: id.clone(), name: v.name.clone() })))
+            .collect(),
     }
 }
 
@@ -125,7 +150,7 @@ pub fn get_node_props(state: State<'_, AppState>, ids: Vec<NodeIdString>) -> Com
     let mut out = Vec::new();
     for s in &ids {
         if let Some(d) = session.graph.get(parse_id(s)?) {
-            out.push(node_props(d));
+            out.push(node_props(d, session.graph.variables()));
         }
     }
     Ok(out)
@@ -217,7 +242,7 @@ mod tests {
         let json = r##"{"fills":[{"kind":"solid","color":"#ff0000"}],"strokes":[{"paint":{"kind":"solid","color":"#000000"},"width":2}],"corner_radius":4,"opacity":0.5}"##;
         let op = props_op(&[PropsPatch { node_id: format_id(id), json: json.into() }]).unwrap();
         s.apply(op).unwrap();
-        let p = node_props(s.graph.get(id).unwrap());
+        let p = node_props(s.graph.get(id).unwrap(), s.graph.variables());
         assert_eq!(p.fills[0].color.as_deref(), Some("#ff0000ff"));
         assert_eq!(p.strokes[0].width, 2.0);
         assert_eq!((p.corner_radius, p.opacity), (4.0, 0.5));

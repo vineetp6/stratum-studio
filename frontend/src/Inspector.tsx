@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { commands, events, type NodeProps, type PaintInfo } from "./bindings";
+import { commands, events, type CollectionInfo, type ColorStyleInfo, type VariableKind, type NodeProps, type PaintInfo, type StyleKind, type StylesInfo } from "./bindings";
 import { useViewStore } from "./viewStore";
 
 type NumKey = "x" | "y" | "w" | "h" | "corner_radius";
@@ -82,6 +82,10 @@ function ColorRow({
   onChange,
   onRemove,
   onAdd,
+  styleName,
+  onDetach,
+  colorStyles,
+  onApplyStyle,
 }: {
   label: string;
   paint: PaintInfo | undefined;
@@ -89,11 +93,25 @@ function ColorRow({
   onChange: (color: string) => void;
   onRemove: () => void;
   onAdd: () => void;
+  /** Name of the colour style this paint follows. */
+  styleName?: string | null;
+  onDetach?: () => void;
+  colorStyles?: ColorStyleInfo[];
+  onApplyStyle?: (id: string) => void;
 }) {
+  const [picking, setPicking] = useState(false);
   const solid = paint?.kind === "solid";
   return (
-    <div className="flex items-center gap-1 text-xs">
+    <div className="relative flex items-center gap-1 text-xs">
       <span className="w-14 text-neutral-400">{label}</span>
+      {styleName && (
+        <span className="flex items-center gap-1 rounded bg-neutral-800 px-1" data-testid={`${label.toLowerCase()}-style`}>
+          <span className="max-w-24 truncate">{styleName}</span>
+          <button aria-label={`Detach ${label.toLowerCase()} style`} className="text-neutral-400" onClick={onDetach}>
+            ⨯
+          </button>
+        </span>
+      )}
       {mixed ? (
         <span className="text-neutral-500">Mixed</span>
       ) : paint ? (
@@ -109,13 +127,122 @@ function ColorRow({
             <span className="text-neutral-400">Image</span>
           )}
           <button aria-label={`Remove ${label.toLowerCase()}`} className="px-1 text-neutral-400" onClick={onRemove}>
-            −
+            âˆ’
           </button>
         </>
       ) : (
         <button aria-label={`Add ${label.toLowerCase()}`} className="px-1 text-neutral-400" onClick={onAdd}>
           +
         </button>
+      )}
+      {onApplyStyle && !mixed && (
+        <button aria-label={`${label} style`} title="Apply colour style" className="px-1 text-neutral-400" onClick={() => setPicking((p) => !p)}>
+          ◈
+        </button>
+      )}
+      {picking && onApplyStyle && (
+        <div role="menu" aria-label={`${label} styles`} className="absolute left-14 top-5 z-20 min-w-32 rounded bg-neutral-800 py-1 shadow-lg">
+          {(colorStyles ?? []).length === 0 && <div className="px-2 text-neutral-500">No colour styles</div>}
+          {(colorStyles ?? []).map((s) => (
+            <button
+              key={s.id}
+              role="menuitem"
+              className="flex w-full items-center gap-2 px-2 py-0.5 text-left hover:bg-neutral-700"
+              onClick={() => {
+                setPicking(false);
+                onApplyStyle(s.id);
+              }}
+            >
+              <span className="h-3 w-3 rounded border border-neutral-600" style={{ background: s.color }} />
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const HEXAGON = "\u2B21";
+
+/** Wraps a field with a variable-binding control: a chip when bound, else the field plus a picker button. */
+function Bindable({
+  label,
+  property,
+  kind,
+  nodes,
+  collections,
+  reload,
+  children,
+}: {
+  label: string;
+  property: string;
+  kind: VariableKind;
+  nodes: NodeProps[];
+  collections: CollectionInfo[];
+  reload: () => Promise<void>;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const ids = nodes.map((n) => n.id);
+  const bound = common(nodes, (n) => n.bindings[property] ?? null);
+  const groups = collections
+    .map((c) => ({ c, vars: c.variables.filter((v) => v.kind === kind) }))
+    .filter((g) => g.vars.length > 0);
+  if (bound) {
+    return (
+      <div className="flex items-center gap-1 text-xs" data-testid={`binding-${property}`}>
+        <span className="w-14 text-neutral-400">{label}</span>
+        <span className="flex items-center gap-1 rounded bg-purple-900 px-1 text-neutral-100">
+          <span aria-hidden>{HEXAGON}</span>
+          <span className="max-w-32 truncate">{bound.name}</span>
+          <button
+            aria-label={`Unbind ${label.toLowerCase()}`}
+            className="text-neutral-300"
+            onClick={() =>
+              void commands
+                .unbindVariable(ids, property)
+                .then(() => reload())
+                .catch(() => {})
+            }
+          >
+            ×
+          </button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="relative flex items-center gap-1">
+      <div className="min-w-0 flex-1">{children}</div>
+      <button aria-label={`Bind ${label.toLowerCase()} to variable`} title="Bind variable" className="px-1 text-xs text-neutral-400" onClick={() => setOpen((o) => !o)}>
+        {HEXAGON}
+      </button>
+      {open && (
+        <div role="menu" aria-label={`${label} variables`} className="absolute right-0 top-5 z-20 max-h-48 min-w-36 overflow-auto rounded bg-neutral-800 py-1 text-xs shadow-lg">
+          {groups.length === 0 && <div className="px-2 text-neutral-500">No {kind} variables</div>}
+          {groups.map(({ c, vars }) => (
+            <div key={c.id}>
+              <div className="px-2 text-neutral-500">{c.name}</div>
+              {vars.map((v) => (
+                <button
+                  key={v.id}
+                  role="menuitem"
+                  className="block w-full px-2 py-0.5 text-left hover:bg-neutral-700"
+                  onClick={() => {
+                    setOpen(false);
+                    void commands
+                      .bindVariable(ids, property, v.id)
+                      .then(() => reload())
+                      .catch(() => {});
+                  }}
+                >
+                  {v.name}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -125,6 +252,8 @@ export function Inspector() {
   const selection = useViewStore((s) => s.selection);
   const [nodes, setNodes] = useState<NodeProps[]>([]);
   const seq = useRef(0);
+  const [styles, setStyles] = useState<StylesInfo>({ colors: [], texts: [] });
+  const [collections, setCollections] = useState<CollectionInfo[]>([]);
 
   const reload = useCallback(async () => {
     const mine = ++seq.current;
@@ -132,6 +261,16 @@ export function Inspector() {
     if (ids.length === 0) {
       setNodes([]);
       return;
+    }
+    try {
+      setStyles(await commands.getStyles());
+    } catch {
+      /* styles unavailable */
+    }
+    try {
+      setCollections((await commands.getVariables()).collections);
+    } catch {
+      /* variables unavailable */
     }
     try {
       const r = await commands.getNodeProps(ids);
@@ -176,9 +315,17 @@ export function Inspector() {
   // Edits to the first paint keep any further paints the nodes already have.
   const withFirst = (list: unknown[] | undefined, first: unknown) => [first, ...(list ?? []).slice(1)];
 
-  const num = (label: string, key: NumKey, min?: number) => (
-    <NumberField label={label} value={common(nodes, (n) => n[key])} min={min} onCommit={(v) => patchAll({ [key]: v })} />
+  const bindProp = (label: string, property: string, kind: VariableKind, child: React.ReactNode) => (
+    <Bindable label={label} property={property} kind={kind} nodes={nodes} collections={collections} reload={reload}>
+      {child}
+    </Bindable>
   );
+  const BOUND: Partial<Record<NumKey, string>> = { w: "width", h: "height", corner_radius: "corner_radius" };
+  const num = (label: string, key: NumKey, min?: number) => {
+    const field = <NumberField label={label} value={common(nodes, (n) => n[key])} min={min} onCommit={(v) => patchAll({ [key]: v })} />;
+    const prop = BOUND[key];
+    return prop ? bindProp(label, prop, "number", field) : field;
+  };
   const opacity = common(nodes, (n) => n.opacity);
 
   /** Per-node paint patches, since nodes may have different tails of paints. */
@@ -188,6 +335,21 @@ export function Inspector() {
       .then(() => reload())
       .catch(() => {});
   };
+
+  const detach = (kind: StyleKind) =>
+    void commands
+      .detachStyle(nodes.map((n) => n.id), kind)
+      .then(() => reload())
+      .catch(() => {});
+  const applyColorStyle = (slot: StyleKind) => (id: string) =>
+    void commands
+      .applyStyle(nodes.map((n) => n.id), id, slot)
+      .then(() => reload())
+      .catch(() => {});
+  const styleNameOf = (id: string | null | undefined) => styles.colors.find((s) => s.id === id)?.name ?? (id ? "Style" : null);
+  const fillStyle = common(nodes, (n) => n.fill_style);
+  const strokeStyle = common(nodes, (n) => n.stroke_style);
+  const textStyle = common(nodes, (n) => n.text_style);
 
   const textNodes = nodes.every((n) => n.text) ? nodes : null;
   const ts = <T,>(get: (t: NonNullable<NodeProps["text"]>) => T) => (textNodes ? common(textNodes, (n) => get(n.text!)) : undefined);
@@ -227,15 +389,25 @@ export function Inspector() {
           onCommit={(v) => patchAll({ inner_ratio: v / 100 })}
         />
       )}
-      <NumberField
-        label="Opacity %"
-        value={opacity === undefined ? undefined : opacity * 100}
-        min={0}
-        max={100}
-        onCommit={(v) => patchAll({ opacity: v / 100 })}
-      />
+      {bindProp(
+        "Opacity %",
+        "opacity",
+        "number",
+        <NumberField
+          label="Opacity %"
+          value={opacity === undefined ? undefined : opacity * 100}
+          min={0}
+          max={100}
+          onCommit={(v) => patchAll({ opacity: v / 100 })}
+        />,
+      )}
+      {bindProp("Fill", "fill", "color",
       <ColorRow
         label="Fill"
+        styleName={styleNameOf(fillStyle)}
+        onDetach={() => detach("fill")}
+        colorStyles={styles.colors}
+        onApplyStyle={applyColorStyle("fill")}
         paint={fill0 ?? undefined}
         mixed={fillMixed}
         onChange={(color) =>
@@ -243,9 +415,14 @@ export function Inspector() {
         }
         onRemove={() => patchEach((n) => ({ fills: n.fills.slice(1) }))}
         onAdd={() => patchEach((n) => ({ fills: [{ kind: "solid", color: "#d9d9d9" }, ...n.fills] }))}
-      />
+      />)}
+      {bindProp("Stroke", "stroke", "color",
       <ColorRow
         label="Stroke"
+        styleName={styleNameOf(strokeStyle)}
+        onDetach={() => detach("stroke")}
+        colorStyles={styles.colors}
+        onApplyStyle={applyColorStyle("stroke")}
         paint={stroke0?.paint}
         mixed={strokeMixed}
         onChange={(color) =>
@@ -259,7 +436,7 @@ export function Inspector() {
             strokes: [{ paint: { kind: "solid", color: "#000000" }, width: 1 }, ...n.strokes],
           }))
         }
-      />
+      />)}
       {stroke0 && (
         <NumberField
           label="Stroke W"
@@ -268,9 +445,20 @@ export function Inspector() {
           onCommit={(v) => patchEach((n) => ({ strokes: withFirst(n.strokes, { ...n.strokes[0], width: v }) }))}
         />
       )}
+      {textNodes && bindProp("Content", "text", "string", <div className="text-xs text-neutral-400">Text content</div>)}
       {textNodes && (
         <div className="flex flex-col gap-1" data-testid="inspector-text">
-          <div className="text-xs text-neutral-400">Text</div>
+          <div className="flex items-center gap-1 text-xs text-neutral-400">
+            <span>Text</span>
+            {textStyle && (
+              <span className="flex items-center gap-1 rounded bg-neutral-800 px-1 text-neutral-200" data-testid="text-style">
+                <span className="max-w-28 truncate">{styles.texts.find((s) => s.id === textStyle)?.name ?? "Style"}</span>
+                <button aria-label="Detach text style" className="text-neutral-400" onClick={() => detach("text")}>
+                  ⨯
+                </button>
+              </span>
+            )}
+          </div>
           <label className="flex items-center gap-1 text-xs">
             <span className="w-14 text-neutral-400">Font</span>
             <select
@@ -322,3 +510,5 @@ export function Inspector() {
     </div>
   );
 }
+
+

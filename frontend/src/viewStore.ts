@@ -14,6 +14,8 @@ export const SHAPE_TOOLS: readonly ShapeTool[] = ["rectangle", "line", "arrow", 
 /** The text node whose editor overlay is open. `created` is true right after the Text tool made it. */
 export type EditingText = TextEditInfo & { created: boolean };
 
+export type LeftTab = "layers" | "assets" | "tools" | "variables";
+
 export interface ViewState {
   /** Text node being edited in the overlay editor, if any. */
   editingText: EditingText | null;
@@ -26,6 +28,9 @@ export interface ViewState {
   mode: "design" | "draw";
   setMode: (mode: "design" | "draw") => void;
   tool: Tool;
+  /** Section shown in the left panel, chosen from the left rail. */
+  leftTab: LeftTab;
+  setLeftTab: (tab: LeftTab) => void;
   /** Right panel tab. */
   panelTab: "design" | "prototype";
   setPanelTab: (tab: "design" | "prototype") => void;
@@ -71,6 +76,8 @@ export const useViewStore = create<ViewState>((set) => ({
   editingText: null,
   setEditingText: (editingText) => set({ editingText }),
   tool: "select",
+  leftTab: "layers",
+  setLeftTab: (leftTab) => set({ leftTab }),
   panelTab: "design",
   setPanelTab: (panelTab) =>
     set((s) => ({

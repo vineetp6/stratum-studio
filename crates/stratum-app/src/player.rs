@@ -5,7 +5,9 @@ use std::process::Command;
 use serde::Serialize;
 use specta::Type;
 use stratum_core::blob::BlobStore;
-use stratum_core::scene::{NodeId, NodeKind, SceneGraph};
+use stratum_core::scene::{NodeId, SceneGraph};
+#[cfg(test)]
+use stratum_core::scene::NodeKind;
 use stratum_render::export::{encode_png, render_to_rgba_with_blobs, ExportTarget};
 use tauri::{Manager, State};
 
@@ -44,7 +46,7 @@ pub struct PlayerFrame {
 
 /// Hotspots of `frame`: the frame itself and every visible descendant that has interactions.
 pub(crate) fn frame_hotspots(graph: &SceneGraph, frame: NodeId) -> CommandResult<PlayerFrame> {
-    let node = graph.get(frame).filter(|n| n.kind == NodeKind::Frame).ok_or_else(|| failed("not a frame"))?;
+    let node = graph.get(frame).filter(|n| n.kind.is_container()).ok_or_else(|| failed("not a frame"))?;
     let (fx, fy, w, h) = graph.world_bounds(frame).ok_or_else(|| failed("frame has no bounds"))?;
     let mut hotspots = Vec::new();
     let mut inside = Vec::new();
@@ -90,7 +92,7 @@ pub(crate) fn frame_hotspots(graph: &SceneGraph, frame: NodeId) -> CommandResult
 
 /// Renders `frame` at `scale` as PNG bytes.
 pub(crate) fn render_frame(graph: &SceneGraph, blobs: Option<BlobStore>, frame: NodeId, scale: f64) -> CommandResult<Vec<u8>> {
-    if graph.get(frame).is_none_or(|n| n.kind != NodeKind::Frame) {
+    if graph.get(frame).is_none_or(|n| !n.kind.is_container()) {
         return Err(failed("not a frame"));
     }
     let scale = if scale.is_finite() { scale.clamp(0.1, 4.0) } else { 1.0 };

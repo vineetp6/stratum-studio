@@ -307,6 +307,60 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
 - [x] 27. Checkpoint: export and prototype
   - Ensure all tests pass, ask the user if questions arise.
 
+- [x] 28. Left sidebar with Assets, Tools and Variables
+  - [x] 28.1 Add the left icon rail and panel switching
+    - A narrow rail on the far left with icon-and-label buttons: Layers, Assets, Tools and Variables (Figma style, active item highlighted)
+    - The panel beside it shows the selected section; Layers is the default; the section is kept in view state; Alt+2, Alt+3 and Alt+4 switch sections
+    - _Requirements: 8.1_
+  - [x] 28.2 Add flow-start controls on the canvas
+    - In Prototype mode, a selected top-level frame shows a "Set as flow starting point" button above its top-left corner; clicking it creates a flow; frames that already start a flow show the flow tag with a remove button
+    - _Requirements: 4.4, 11.1_
+
+- [x] 29. Assets: components and styles
+  - [x] 29.1 Add components and instances to the document model
+    - Mark a frame as a component (`is_component`) and add `NodeKind::Instance` referencing a main component; an instance is a linked deep copy of the component subtree with local overrides allowed
+    - "Update instances" re-syncs instances from the main component, keeping overridden properties; "Detach instance" turns it into a normal frame; deleting a main component detaches its instances in the same undoable edit
+    - Serializer and store support with old files loading
+    - _Requirements: 4.2, 4.4, 10.4, 11.1, 12.1, 12.7_
+  - [x] 29.2 Add colour and text styles
+    - Named colour styles (solid fill) and text styles (family, size, weight, line height, letter spacing) stored on the root; a node can reference a style, and editing the style updates every node that uses it in one undoable edit
+    - Serializer and store support with old files loading
+    - _Requirements: 5.8, 11.1, 12.1_
+  - [x] 29.3 Build the Assets panel
+    - Search box, a Components section with thumbnails grouped by name prefix, a Colour styles section and a Text styles section
+    - Click or drag a component to insert an instance at the viewport centre or drop point; right-click for Rename, Update instances, Go to main component and Delete
+    - "Create component" (Ctrl+Alt+K) and "Create style" buttons from the current selection; apply a style from the Inspector fill and text sections
+    - _Requirements: 4.4, 8.1_
+
+- [x] 30. Variables
+  - [x] 30.1 Add the variables model
+    - Collections with named modes (for example Light and Dark) and variables of type colour, number, string or boolean, each holding one value per mode; stored on the root with serializer and store support and old files loading
+    - Per-document active mode for each collection
+    - _Requirements: 10.4, 11.1, 12.1, 12.7_
+  - [x] 30.2 Bind node properties to variables
+    - A node can bind fill colour, stroke colour, opacity, corner radius, text content, visibility and size to a variable of the matching type
+    - Changing a variable value or switching the active mode resolves every bound property in one undoable edit; deleting a variable unbinds it, keeping the last value
+    - _Requirements: 5.8, 11.1_
+  - [x] 30.3 Build the Variables panel and bindings UI
+    - Collections list with a modes table (rows are variables, columns are modes), add and rename collections, modes and variables, type selector, colour picker, and a mode switcher in the panel header
+    - Inspector controls to bind and unbind a variable beside fill, stroke, opacity, corner radius, text content and visibility
+    - _Requirements: 5.8_
+
+- [x] 31. Tools panel
+  - [x] 31.1 Add layout tools to the core and command layer
+    - Align left, centre, right, top, middle and bottom to the selection bounds or to the parent frame; distribute horizontally and vertically; flip horizontally and vertically; tidy up into an evenly spaced row or grid
+    - Each tool is one undoable edit and respects locked nodes
+    - _Requirements: 5.4, 8.7, 11.1_
+  - [x] 31.2 Add content tools
+    - Rename layers with find and replace, prefix and numbering; group the selection into a frame and ungroup a frame; fill selected text nodes with placeholder text; export all frames as PNG into a folder
+    - _Requirements: 4.4, 8.4, 11.1_
+  - [x] 31.3 Build the Tools panel
+    - Sectioned lists of the tools from 31.1 and 31.2 with icons, enabled and disabled states by selection, and a search box
+    - _Requirements: 5.8_
+
+- [x] 32. Checkpoint: left sidebar
+  - Ensure all tests pass, ask the user if questions arise.
+
 ## Task Dependency Graph
 
 ```json
@@ -348,7 +402,12 @@ Build the pure Rust `stratum-core` crate first (scene graph, ops, spatial index,
     { "id": 33, "tasks": ["26.2"] },
     { "id": 34, "tasks": ["26.3"] },
     { "id": 35, "tasks": ["26.4"] },
-    { "id": 36, "tasks": ["27"] }
+    { "id": 36, "tasks": ["27"] },
+    { "id": 37, "tasks": ["28.1", "28.2"] },
+    { "id": 38, "tasks": ["29.1", "29.2", "30.1", "31.1"] },
+    { "id": 39, "tasks": ["29.3", "30.2", "31.2"] },
+    { "id": 40, "tasks": ["30.3", "31.3"] },
+    { "id": 41, "tasks": ["32"] }
   ]
 }
 ```

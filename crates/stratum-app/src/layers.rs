@@ -28,8 +28,10 @@ pub struct LayerNode {
     pub kind: String,
     pub visible: bool,
     pub locked: bool,
-    /// True for frames, the only nodes that can have children.
+    /// True for frames and instances, the only nodes that can have children.
     pub is_container: bool,
+    /// True for frames marked as main components.
+    pub is_component: bool,
     pub child_count: u32,
 }
 
@@ -44,6 +46,7 @@ fn kind_name(k: NodeKind) -> &'static str {
         NodeKind::Polygon => "polygon",
         NodeKind::Star => "star",
         NodeKind::Vector => "vector",
+        NodeKind::Instance => "instance",
     }
 }
 
@@ -66,7 +69,8 @@ pub fn build_layer_tree(graph: &SceneGraph) -> Vec<LayerNode> {
             kind: kind_name(d.kind).to_string(),
             visible: d.visible,
             locked: d.locked,
-            is_container: d.kind == NodeKind::Frame,
+            is_container: d.kind.is_container(),
+            is_component: d.is_component,
             child_count: children.len() as u32,
         });
         stack.extend(children.iter().enumerate().rev().map(|(i, c)| (*c, id, i, depth + 1)));

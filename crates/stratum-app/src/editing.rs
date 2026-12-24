@@ -47,7 +47,7 @@ pub fn frame_at(graph: &SceneGraph, x: f64, y: f64) -> Option<NodeId> {
     fn search(g: &SceneGraph, parent: NodeId, x: f64, y: f64) -> Option<NodeId> {
         for &c in g.children(parent).iter().rev() {
             let Some(d) = g.get(c) else { continue };
-            if d.kind != NodeKind::Frame || !d.visible || is_locked(g, c) {
+            if !d.kind.is_container() || !d.visible || is_locked(g, c) {
                 continue;
             }
             let Some((wx, wy, w, h)) = g.world_bounds(c) else { continue };
@@ -114,7 +114,7 @@ pub fn build_create(
             node.name = if kind == NodeKind::Polygon { "Polygon" } else { "Star" }.into();
             node.fills = vec![solid(0.85, 0.85, 0.85)];
         }
-        NodeKind::Frame => {
+        NodeKind::Frame | NodeKind::Instance => {
             node.name = "Frame".into();
             node.fills = vec![solid(1.0, 1.0, 1.0)];
         }

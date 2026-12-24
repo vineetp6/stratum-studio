@@ -12,6 +12,9 @@ const m = vi.hoisted(() => ({
   setInteractions: vi.fn(),
   setSelection: vi.fn(),
   deleteNodes: vi.fn(),
+  layerTree: vi.fn(),
+  getPrototype: vi.fn(),
+  setPrototype: vi.fn(),
   never: { listen: () => Promise.resolve(() => {}) },
 }));
 
@@ -25,6 +28,9 @@ vi.mock("./bindings", () => ({
     setInteractions: m.setInteractions,
     setSelection: m.setSelection,
     deleteNodes: m.deleteNodes,
+    layerTree: m.layerTree,
+    getPrototype: m.getPrototype,
+    setPrototype: m.setPrototype,
     selectAt: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
     beginGesture: vi.fn().mockResolvedValue({ status: "ok", data: null }),
     endGesture: vi.fn().mockResolvedValue({ status: "ok", data: null }),
@@ -69,6 +75,9 @@ beforeEach(() => {
   m.setInteractions.mockReset().mockResolvedValue(ok(null));
   m.setSelection.mockReset().mockResolvedValue(ok(null));
   m.deleteNodes.mockReset().mockResolvedValue(ok(null));
+  m.layerTree.mockReset().mockResolvedValue([{ id: 'n1', parent: 'root', kind: 'frame', depth: 0 }]);
+  m.getPrototype.mockReset().mockResolvedValue(ok({ flows: [{ id: 'fl', name: 'Main', start: 'other' }], device: null, background: null }));
+  m.setPrototype.mockReset().mockImplementation(async (p: { flows: unknown[] }) => ok({ flows: p.flows, device: null, background: null }));
   useViewStore.setState({ tool: "select", panelTab: "prototype", selection: ["n1"], activeInteractionId: null, viewport: { pan_x: 0, pan_y: 0, zoom: 1 } });
 });
 afterEach(cleanup);
@@ -136,5 +145,47 @@ describe("Prototype overlay", () => {
     const arrow = await screen.findByTestId("arrow");
     expect(arrow.getAttribute("data-dim")).toBe("true");
     expect((await screen.findByTestId("flow-tag")).textContent).toContain("Main");
+  });
+
+  it("shows a flow-start button for a selected unflowed top-level frame and adds a flow", async () => {
+    render(<CanvasHost />);
+    fireEvent.click(await screen.findByTestId("set-flow-start"));
+    await waitFor(() => expect(m.setPrototype).toHaveBeenCalledTimes(1));
+    const patch = m.setPrototype.mock.calls[0][0];
+    expect(patch.flows).toHaveLength(2);
+    expect(patch.flows[1]).toMatchObject({ name: "Flow 1", start: "n1" });
+    expect(typeof patch.flows[1].id).toBe("string");
+    await waitFor(() => expect(screen.queryByTestId("set-flow-start")).toBeNull());
+  });
+
+  it("hides the flow-start button for nested frames, non-frames and frames that already start a flow", async () => {
+    m.layerTree.mockResolvedValue([{ id: "n1", parent: "p", kind: "frame", depth: 1 }]);
+    render(<CanvasHost />);
+    await screen.findByTestId("connection-handle");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("set-flow-start")).toBeNull();
+    cleanup();
+    m.layerTree.mockResolvedValue([{ id: "n1", parent: "root", kind: "rect", depth: 0 }]);
+    render(<CanvasHost />);
+    await screen.findByTestId("connection-handle");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("set-flow-start")).toBeNull();
+    cleanup();
+    m.layerTree.mockResolvedValue([{ id: "n1", parent: "root", kind: "frame", depth: 0 }]);
+    m.getPrototype.mockResolvedValue(ok({ flows: [{ id: "fl", name: "Main", start: "n1" }], device: null, background: null }));
+    render(<CanvasHost />);
+    await screen.findByTestId("connection-handle");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("set-flow-start")).toBeNull();
+  });
+
+  it("removes a flow with the tag's remove button and hides controls in design mode", async () => {
+    render(<CanvasHost />);
+    fireEvent.click(await screen.findByTestId("flow-remove"));
+    await waitFor(() => expect(m.setPrototype).toHaveBeenCalledTimes(1));
+    expect(m.setPrototype.mock.calls[0][0].flows).toEqual([]);
+    useViewStore.setState({ panelTab: "design" });
+    await waitFor(() => expect(screen.queryByTestId("set-flow-start")).toBeNull());
+    expect(screen.queryByTestId("flow-remove")).toBeNull();
   });
 });
